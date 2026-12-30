@@ -95,6 +95,8 @@ export class Account {
     const jira = why ? null : { host: site, email, auth: basic(email, token) }
     const same = jira ? JSON.stringify(jira) === JSON.stringify(this.#jira) : !this.#jira
     if (same && why === this.#why && (this.owner !== undefined || why === 'locked')) return
+    // Before anything changes: from here on it is all of one sign-in. With the store locked nobody knows whose it is, and the list there is stays.
+    const owner = why === 'locked' ? (this.owner ?? undefined) : jira && (await ownerOf(site, email))
     if (!same) {
       this.#over.abort()
       this.#over = new AbortController()
@@ -103,9 +105,7 @@ export class Account {
     }
     this.#jira = jira
     this.#why = why
-    // With the store locked nobody knows whose it is, and the list there is stays.
-    if (why !== 'locked') this.owner = site && email && isSite(site) && EMAIL.test(email) && token ? await ownerOf(site, email) : null
-    else if (this.owner === null) this.owner = undefined
+    this.owner = owner
     this.#o.changed({ settings: true })
   }
 

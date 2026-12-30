@@ -41,15 +41,15 @@ test('it is read once however many windows show it, and each text is asked for',
 test('marked read: the button turns, nothing is marked new, and Jira is asked nothing', async () => {
   const { w, page } = await open()
   const from = w.asked.length
-  assert.equal(await w.issues.mark(w.key('10001')), true)
+  assert.equal(await page.mark(), true)
   await w.settle()
   assert.deepEqual([w.labels.get(page.placement).read, page.head().comments[1].isNew, w.item('10001').read, w.asked.length], [true, false, true, from])
-  assert.equal(await w.issues.mark(w.key('10001')), false)
+  assert.equal(await page.mark(), false)
   assert.deepEqual([page.head().comments[1].isNew, page.head().comments[0].isNew], [true, false])
   w.store.fail = (op, key) => {
     if (op === 'set' && key === 'marks') throw new Error('full')
   }
-  assert.equal(await w.issues.mark(w.key('10001')), null)
+  assert.equal(await page.mark(), null)
   assert.match(page.head().notice.title, /It is not marked read/)
   assert.equal(w.labels.get(page.placement).read, false)
 })
@@ -60,7 +60,7 @@ test('a new comment while it is open: it is read again, and the page hears of it
   w.jira.issues[0].comments.push(made)
   w.jira.issues[0].fields.updated = made.created
   await w.pass(3 * MINUTE)
-  assert.deepEqual([page.head().comments.length, page.head().version], [3, 2])
+  assert.deepEqual([page.head().comments.length, page.head().version > page.told.find((m) => m.head?.version).head.version], [3, true])
 })
 
 test('pictures: those in the text and those attached, by their bytes, from the site or where it sends us, never with the token there', async () => {
@@ -126,33 +126,33 @@ test('another Jira with an issue of the same number: the page of the first one g
   assert.deepEqual([second.head().state, second.head().title], ['ready', 'Of the other one'])
   assert.deepEqual([page.head().state, page.head().notice.title], ['none', 'This issue is from another Jira'])
   assert.ok(!JSON.stringify(page.told).includes('Of the other one'))
-  assert.deepEqual([w.issues.body(old, 'description'), w.issues.address(old), await w.issues.mark(old)], [null, null, null])
+  assert.deepEqual([w.issues.body(old, 'description'), w.issues.address(old), await page.mark()], [null, null, null])
   await assert.rejects(w.issues.text(old), /another Jira/)
   assert.deepEqual([w.labels.get(page.placement).off, w.labels.get(second.placement).off, w.item('10001').read], [true, false, false])
   assert.match(await w.issues.text(second.key), /Of the other one/)
 })
 
-test('Mark read is about what the page shows: what came meanwhile stays unread', async () => {
-  const { w, page } = await open()
+test('Mark read is about what the page has drawn: before that there is no mark, and what is not drawn yet stays unread', async () => {
+  const { w } = await open()
+  const page = w.page('10001', { slow: true })
+  assert.equal(w.labels.get(page.placement).off, true)
+  assert.equal(await page.mark(), null)
+  page.draw(page.first)
+  assert.equal(w.labels.get(page.placement).off, false)
   await w.pass(MINUTE)
   const made = comment(w.clock.now(), MAREK, 0, 'And this')
   w.jira.issues[0].comments.push(made)
   w.jira.issues[0].fields.updated = made.created
-  const hold = gate()
-  // The look reads it, and then the page's own reading waits.
-  let read = 0
-  w.before = async ({ name }) => {
-    if (name === 'issue' && ++read === 2) await hold
-  }
   await w.pass(3 * MINUTE)
-  assert.deepEqual([w.item('10001').preview, page.head().comments.length], ['Marek Novak commented: And this', 2])
-  assert.equal(await w.issues.mark(page.key), false)
+  // All is here but for the page, which still draws.
+  assert.deepEqual([w.item('10001').preview, page.head().comments.length], ['Marek Novak commented: And this', 3])
+  assert.equal(await page.mark(), null)
   await w.settle()
   assert.deepEqual([w.item('10001').read, w.labels.get(page.placement).read], [false, false])
-  hold.open()
-  await w.settle()
-  assert.deepEqual(page.head().comments.map((x) => x.isNew), [false, false, true])
-  assert.equal(await w.issues.mark(page.key), true)
+  assert.match(page.head().notice.text, /not on this page yet/)
+  page.draw()
+  assert.equal(page.head().notice, null)
+  assert.equal(await page.mark(), true)
   await w.settle()
   assert.equal(w.item('10001').read, true)
 })
@@ -181,6 +181,33 @@ test('it is deleted while it is open: said by itself, and to an agent; it is not
   const from = w.count('issue')
   await w.pass(30 * MINUTE)
   assert.equal(w.count('issue'), from)
+})
+
+test('one that is in no list any more is looked at all the same, so that its end is seen', async () => {
+  const { w, page } = await open()
+  Object.assign(w.jira.issues[0].fields, { assignee: MAREK, reporter: MAREK })
+  await w.pass(30 * MINUTE)
+  assert.deepEqual([w.list().length, page.head().notice], [0, null])
+  w.jira.issues = []
+  await w.pass(5 * MINUTE)
+  assert.match(page.head().notice?.title ?? '', /no longer in Jira/)
+})
+
+test('an agent gets the issue as it is now; when Jira does not say, or not in time, when it was read', async () => {
+  const { w, page } = await open()
+  w.jira.issues[0].fields.description = doc(p('Because'))
+  assert.match(await w.issues.text(page.key), /^Issue HARB-1[^]*Because/)
+  const from = START + 1_000
+  await w.pass(MINUTE)
+  const said = new RegExp(`^\\(Jira could not be asked just now[^\\n]*${new Date(from).toISOString().slice(0, 16).replace('T', ' ')} UTC[^]*Because`)
+  w.before = async () => {
+    throw new TypeError('x')
+  }
+  assert.match(await w.issues.text(page.key), said)
+  w.before = () => new Promise(() => {})
+  const text = w.issues.text(page.key)
+  await w.pass(9_000)
+  assert.match(await Promise.race([text, 'nothing']), said)
 })
 
 test('the token runs out while one is open: it stays, with where to go; a new token takes the notice away', async () => {

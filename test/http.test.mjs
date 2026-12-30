@@ -128,7 +128,9 @@ test('what Jira refuses is said by its kind, in our words', async () => {
   assert.equal(await kind(json(401, { code: 401, message: 'Unauthorized; scope does not match' }), { cloud: CLOUD }), 'scope')
   assert.equal(await kind(json(401, { code: 401, message: 'Unauthorized' }), { cloud: CLOUD }), 'auth')
   assert.equal(await kind(json(200, { issues: [] }, { 'x-seraph-loginreason': 'AUTHENTICATED_FAILED' }), { name: 'search' }), 'auth')
-  assert.equal(await kind(json(403, { errorMessages: ['Sam SECRET'] })), 'refused')
+  assert.equal(await kind(json(403, { errorMessages: ['Sam SECRET'] }), { name: 'search' }), 'refused')
+  // One issue alone: it is not the person's to see any more.
+  assert.equal(await kind(json(403, {})), 'notFound')
   assert.equal(await kind(json(404, {})), 'notFound')
   assert.equal(await kind(json(404, {}), { name: 'myself' }), 'noSite')
   assert.equal(await kind(new Response(null, { status: 302 }), { name: 'myself' }), 'noSite')

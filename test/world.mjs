@@ -91,7 +91,9 @@ export function world({ jira = new Jira(), values = {}, token, store = new Store
     const [, name, id, more] = /\/(tenant_info|myself|search\/jql|issue|content|file)(?:\/f?(\d+))?(\/comment)?/.exec(u.pathname) ?? []
     const call = { name: more ? 'comments' : name.replace('/jql', ''), id, auth: Boolean(init.headers.authorization), at: clock.run, url, host: u.host, jql: u.searchParams.get('jql') }
     w.asked.push(call)
-    const instead = await w.before(call, init)
+    // A request that is given up is over at once, whatever a test still holds.
+    const over = new Promise((_, no) => init.signal?.addEventListener('abort', () => no(init.signal.reason), { once: true }))
+    const instead = await Promise.race([w.before(call, init), over])
     init.signal?.throwIfAborted()
     return responseOf(instead ?? jira.answer(url, init))
   }
@@ -176,11 +178,17 @@ export function world({ jira = new Jira(), values = {}, token, store = new Store
     next.wall = clock.wall
     return world({ jira, store, values: w.values, token: w.token, clock: next })
   }
-  /** A window that shows an issue, with what it was told. */
-  w.page = (id, { instance = `i${++count}`, placement = instance } = {}) => {
-    const page = { instance, placement, told: [], post: async (m) => void page.told.push(JSON.parse(JSON.stringify(m))) }
-    page.key = w.key(id)
+  /** A window that shows an issue, with what it was told. It draws at once what it is told, unless it is `slow`. */
+  w.page = (id, { instance = `i${++count}`, placement = instance, slow = false } = {}) => {
+    const page = { instance, placement, slow, from: { client: 7 }, told: [], key: w.key(id) }
+    page.draw = (head = page.head()) => head.state === 'ready' && w.issues.drawn(instance, head.version)
+    page.post = async (m) => {
+      page.told.push(JSON.parse(JSON.stringify(m)))
+      if (m.head && !page.slow) page.draw()
+    }
+    page.mark = () => w.issues.mark(page.key, { placement, client: 7 })
     page.first = JSON.parse(JSON.stringify(w.issues.hello(page, page.key)))
+    if (!slow) page.draw(page.first)
     page.head = () => page.told.findLast((m) => m.head)?.head ?? page.first
     return page
   }

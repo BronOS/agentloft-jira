@@ -188,7 +188,8 @@ function refusal(res, bytes, { gateway, name }) {
   if (name === 'myself' || name === 'tenant') {
     if (status === 404 || (status >= 300 && status < 400)) return new JiraError('noSite', 'There is no Jira at that address.', { status })
   }
-  if (status === 404) return new JiraError('notFound', 'It is no longer in Jira, or no longer yours to see.', { status })
+  // Some answers about one issue say 403 for what is no longer the person's to see.
+  if (status === 404 || (status === 403 && name === 'issue')) return new JiraError('notFound', 'It is no longer in Jira, or no longer yours to see.', { status })
   if (status === 403) return new JiraError('refused', 'Jira refuses access.', { status })
   return new JiraError('bad', `Jira answered ${status}.`, { status })
 }

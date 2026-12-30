@@ -75,7 +75,7 @@ async function started({ values = { site: SITE, email: 'sam@harbor.example' }, t
   return {
     links, logged, events, posted, views, kept,
     page: (m: unknown, from: object = OWNER) => Promise.resolve().then(() => on.account!(m, { from })),
-    issue: (m: unknown, from: object = OWNER) => Promise.resolve().then(() => on.issue!(m, { from, instance: 'w1', placement: 1, post: () => Promise.resolve() })),
+    issue: (m: unknown, from: object = OWNER, at: object = { instance: 'w1', placement: 1 }) => Promise.resolve().then(() => on.issue!(m, { from, post: () => Promise.resolve(), ...at })),
     press: (id: string, view: number, from: object = OWNER) => on[`action ${id}`]!({ view }, from),
     text: (key: string, from: object = OWNER) => Promise.resolve().then(() => on['text issue']!({ key, placement: 1, from })),
     call: (method: string, args: unknown = {}, from: object = INBOX) => Promise.resolve().then(() => service[method]!(args, from)),
@@ -121,7 +121,15 @@ Deno.test('a source as Inbox knows it: what it can, the list, a mark, an issue o
   if (!(await p.text(p.views[0]!.options.key as string)).includes('I can reproduce it with a 30 s timeout')) throw new Error('no text for the agent')
   await p.press('web', 1)
   assertEquals(p.links, [{ url: `https://${SITE}/browse/HARB-212`, client: 7 }])
-  // Read closes an overlay and leaves a tab.
+  // Read closes an overlay and leaves a tab, each once its page has drawn it.
+  await p.press('read', 1)
+  assertEquals(p.views[0]!.closed, undefined)
+  for (const placement of [1, 2]) {
+    const at = { instance: `w${placement}`, placement }
+    let head: Any
+    await until('it is read', async () => (head = await p.issue({ do: 'hello' }, OWNER, at)).state === 'ready')
+    await p.issue({ do: 'drawn', version: head.version }, OWNER, at)
+  }
   await p.press('read', 1)
   assertEquals([p.views[0]!.closed, (await p.call('snapshot')).items.find((i: Any) => i.id === item.id).read], [true, true])
   await p.press('read', 2)
@@ -167,10 +175,16 @@ Deno.test('another account: the titles of the open issues are gone; the same one
     assertEquals((await p.call('snapshot')).total, 0)
     // Its key has the account in it, so it is nobody else's issue of that number.
     const key = views[0]!.options.key as string
-    assertEquals([key.endsWith('/10212'), views[0]!.options.params], [true, { issue: key }])
-    assertEquals((await p.issue({ do: 'hello', issue: key })).notice.title, 'This issue is from another Jira')
-    assertEquals(await p.issue({ do: 'body', issue: key, part: 'description' }), null)
-    assertEquals(await p.issue({ do: 'hello', issue: '10212' }), null)
+    if (!/^[0-9a-f]{32}\/10212$/.test(key)) throw new Error(key)
+    // The host says which issue a page shows, whatever the page says.
+    const other = `${'b'.repeat(32)}/10212`
+    views.push({ options: { key: other }, placement: 2 })
+    for (const claim of [undefined, other]) {
+      assertEquals((await p.issue({ do: 'hello', issue: claim })).notice.title, 'This issue is from another Jira')
+      assertEquals(await p.issue({ do: 'body', issue: claim, part: 'description' }), null)
+    }
+    assertEquals(await p.issue({ do: 'hello', issue: key }, OWNER, { instance: 'w9', placement: 9 }), null)
+    assertEquals(await p.issue({ do: 'body', issue: key, part: 'description' }, OWNER, { instance: 'w8', placement: 1 }), null)
     const e = await p.text(key).then(() => null, (x: Error) => x)
     assertEquals(e?.message, 'This issue is from another Jira')
   }, { kept, views })()

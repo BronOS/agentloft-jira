@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { JiraError } from '../backend/http.js'
 import { Jira } from '../testkit/jira/jira.js'
-import { change, comment, doc, issue, LENA, MAREK, mention, p, SAM } from '../testkit/jira/issues.js'
+import { change, comment, doc, issue, LENA, MAREK, mention, p, SAM, stamp } from '../testkit/jira/issues.js'
 import { DAY, gate, MINUTE, START, world } from './world.mjs'
 
 const c = (...a) => comment(START, ...a)
@@ -300,6 +300,38 @@ test('two marks on one issue that both cannot be kept leave what was there', asy
   assert.equal(w.source.item('10001').read, false, 'nor does the third')
 })
 
+test('a mark that could not be kept is not kept along with the next one', async () => {
+  const w = await begin([said(1), said(2)])
+  const [first, second] = [gate(), gate()]
+  const { set } = w.store
+  let n = 0
+  w.store.set = async (k, v) => {
+    if (k !== 'marks') return set(k, v)
+    if (++n === 1) return await first, Promise.reject(new Error('full'))
+    const copy = structuredClone(v)
+    await second
+    return set(k, copy)
+  }
+  const [x, y] = ['10001', '10002'].map((id) => w.source.setRead({ ids: [id], read: true }))
+  await w.settle()
+  first.open()
+  assert.equal((await x).refused.length, 1)
+  second.open()
+  assert.deepEqual((await y).done, ['10002'])
+  w.store.set = set
+  assert.deepEqual(unread(await w.again().begin()), ['HARB-1'])
+})
+
+test('of more marks than there is room for, the one just made is kept', async () => {
+  const w = await begin([said(1)])
+  const { value } = await w.store.get('marks')
+  const by = { 10001: [START - DAY], ...Object.fromEntries(Array.from({ length: 3_000 }, (_, n) => [20_000 + n, [START]])) }
+  await w.store.set('marks', { ...value, by })
+  const next = await w.again().begin()
+  assert.deepEqual((await next.source.setRead({ ids: ['10001'], read: true })).done, ['10001'])
+  assert.deepEqual(unread(await next.again().begin()), [])
+})
+
 /** What Jira says of an issue now, for a later answer. */
 const answerOf = (w, id) => {
   const { url } = w.asked.findLast((a) => a.name === 'issue' && a.id === id)
@@ -320,12 +352,52 @@ test('a look that is slow puts no older state over what was read meanwhile', asy
     return old
   }
   await w.pass(3 * MINUTE)
-  await w.source.whole('10001')
+  const whole = w.source.whole('10001')
   await w.settle()
-  assert.equal(w.item('10001').preview, 'Marek Novak commented: The newer one')
   hold.open()
+  await whole
   await w.pass(MINUTE)
   assert.equal(w.item('10001').preview, 'Marek Novak commented: The newer one')
+})
+
+test('one read of an issue at a time: the comments that were asked for first do not come last', async () => {
+  const w = await begin([i(1, { comments: [c(LENA, 50, 'one'), c(LENA, 40, 'two')] })], { jira: { embed: 1 } })
+  await w.pass(MINUTE)
+  say(w, 1, 'The newer one')
+  const { url } = w.asked.findLast((a) => a.name === 'comments')
+  const old = w.jira.answer(url, { headers: { authorization: `Basic ${btoa(`${w.jira.email}:${w.jira.classic}`)}` } })
+  const hold = gate()
+  let first = true
+  w.before = async ({ name }) => {
+    if (name !== 'comments' || !first) return
+    first = false
+    await hold
+    return old
+  }
+  await w.pass(3 * MINUTE)
+  // In the same moment, so the issue's own time says nothing.
+  w.jira.issues[0].comments.push(comment(w.clock.now(), MAREK, 0, 'The newest one'))
+  const whole = w.source.whole('10001')
+  await w.settle()
+  hold.open()
+  await whole
+  await w.pass(1_000)
+  assert.equal(w.item('10001').preview, 'Marek Novak commented: The newest one')
+})
+
+test('a look takes what an opened issue brings, and does not ask for it again', async () => {
+  const w = await begin([said(1)])
+  await w.pass(MINUTE)
+  say(w, 1, 'The newer one')
+  const hold = gate()
+  w.before = async ({ name }) => (name === 'issue' ? hold : undefined)
+  const from = w.count('issue')
+  const whole = w.source.whole('10001')
+  await w.pass(3 * MINUTE)
+  hold.open()
+  await whole
+  await w.pass(MINUTE)
+  assert.deepEqual([w.count('issue') - from, w.item('10001').preview], [1, 'Marek Novak commented: The newer one'])
 })
 
 test('an issue whose answer is older than the search is read once more', async () => {
@@ -361,6 +433,15 @@ test('an old mention stays for as long as the issue can be read, and that is ask
   assert.deepEqual(keys(w), ['HARB-1'])
 })
 
+test('a mention in an issue that is no longer the person’s to see goes, while all else is there', async () => {
+  const w = await begin([said(1), i(4, { assignee: MAREK, comments: [c(LENA, 30, doc(p(mention(SAM))))] })])
+  assert.deepEqual(keys(w), ['HARB-1', 'HARB-4'])
+  w.jira.issues[1].fields.project = { id: '99', key: 'SHUT', name: 'Shut' }
+  w.jira.broken = { 10004: 403 }
+  await w.pass(3 * MINUTE)
+  assert.deepEqual([keys(w), w.state().state], [['HARB-1'], 'ok'])
+})
+
 test('old mentions are a hundred at most, and it says so', async () => {
   const w = await begin([said(1)])
   for (const from of [100, 200]) {
@@ -378,12 +459,12 @@ test('mentions are switched off: gone at once, also when a look for them is on i
   const hold = gate()
   w.before = async ({ name, jql }) => (name === 'search' && jql.startsWith('project') ? hold : undefined)
   await w.pass(3 * MINUTE)
-  await w.set({ mentions: false })
-  assert.deepEqual(keys(w), ['HARB-1'])
-  hold.open()
   w.before = async ({ name }) => {
     if (name !== 'issue') throw new TypeError('x')
   }
+  await w.set({ mentions: false })
+  assert.deepEqual(keys(w), ['HARB-1'])
+  hold.open()
   await w.pass(MINUTE)
   assert.deepEqual([keys(w), w.state().why], [['HARB-1'], 'network'])
 })
@@ -401,43 +482,74 @@ test('Jira cannot be reached in the middle of a look: the look ends at once, wit
   assert.deepEqual([w.count('issue'), w.state().why], [4, 'network'])
 })
 
-test('one issue that takes too long costs that one alone; when all do, the look ends', async () => {
-  const issues = Array.from({ length: 60 }, (_, n) => said(n + 1, n + 1))
-  const one = world({ jira: new Jira({ issues }) })
-  one.before = async ({ name, id }) => {
+test('one issue that takes too long costs that one alone', async () => {
+  const w = world({ jira: new Jira({ issues: Array.from({ length: 60 }, (_, n) => said(n + 1, n + 1)) }) })
+  w.before = async ({ name, id }) => {
     if (name === 'issue' && id === '10001') throw LATE()
   }
-  await one.begin()
-  assert.deepEqual([one.list().length, one.state().state], [59, 'ok'])
-  const all = world({ jira: new Jira({ issues }) })
-  all.before = async ({ name }) => {
-    if (name === 'issue') throw LATE()
-  }
-  await all.begin()
-  assert.ok(all.count('issue') <= 8, String(all.count('issue')))
-  assert.equal(all.state().why, 'network')
+  await w.begin()
+  assert.deepEqual([w.list().length, w.state().state], [59, 'ok'])
 })
 
-test('texts for programs come one at a time, and one that waited looks again whether it may', async () => {
-  const w = await begin([said(1), said(2), said(3)])
-  let [now, most] = [0, 0]
-  const hold = gate()
-  w.before = async ({ name }) => {
-    if (name !== 'issue') return
-    most = Math.max(most, ++now)
-    await hold
-    now--
+/** Answers after 19 s that something is wrong. */
+const slowly = async (w) => {
+  await new Promise((go) => w.clock.after(19_000, go))
+  return { status: 504, headers: {}, body: '' }
+}
+
+test('reading the issues ends after two minutes, and when none could be read it says so', async () => {
+  const w = world({ jira: new Jira({ issues: Array.from({ length: 300 }, (_, n) => said(n + 1, n + 1)) }) })
+  w.before = async ({ name }) => (name === 'issue' ? slowly(w) : undefined)
+  await w.begin()
+  await w.pass(3 * MINUTE)
+  assert.ok(w.count('issue') <= 40, String(w.count('issue')))
+  assert.equal(w.state().state, 'error')
+})
+
+test('what a look had no time for comes first in the next one, whatever changed since', async () => {
+  const w = world({ jira: new Jira({ issues: [...Array.from({ length: 60 }, (_, n) => said(n + 2, n + 1)), said(1, 200)] }) })
+  w.before = async ({ name, id }) => {
+    if (name !== 'issue' || id === '10001') return
+    await slowly(w)
+    throw LATE()
   }
-  const from = w.count('issue')
-  const texts = ['10001', '10002', '10003'].map((id) => w.source.content({ id, rev: w.item(id).rev }))
-  await w.settle()
-  assert.equal(w.count('issue') - from, 1)
-  await w.set({ fullText: false })
+  await w.begin()
+  for (let n = 0; n < 12 && !w.list().length; n++) {
+    await w.pass(MINUTE)
+    // The others change all the time.
+    for (const x of w.jira.issues) if (x.id !== '10001') x.fields.updated = stamp(w.clock.now())
+  }
+  assert.deepEqual(keys(w), ['HARB-1'])
+})
+
+test('texts for programs come one at a time: another one is asked to come back', async () => {
+  const w = await begin([said(1), said(2)])
+  const hold = gate()
+  w.before = async ({ name }) => (name === 'issue' ? hold : undefined)
+  const text = (id) => w.source.content({ id, rev: w.item(id).rev })
+  const first = text('10001')
+  await assert.rejects(text('10002'), (e) => e.code === 'limited' && e.retryMs > 0)
   hold.open()
-  assert.deepEqual([await Promise.all(texts), most, w.count('issue') - from], [[null, null, null], 1, 1])
-  await w.set({ fullText: true })
-  const both = await Promise.all(['10001', '10003'].map((id) => w.source.content({ id, rev: w.item(id).rev })))
-  assert.deepEqual([both.map((x) => x.parts.length), most], [[1, 1], 1])
+  assert.equal((await first).parts.length, 1)
+  assert.equal((await text('10002')).parts.length, 1)
+})
+
+test('another Jira while a text is on its way: nobody gets the text of the one for the other', async () => {
+  const w = await begin([said(1)])
+  const { rev } = w.item('10001')
+  const hold = gate()
+  w.before = async ({ name }) => (name === 'issue' ? hold : undefined)
+  const text = w.source.content({ id: '10001', rev })
+  await w.settle()
+  // The other one has an issue with the same numbers.
+  w.before = async () => {}
+  w.jira.email = 'lena@harbor.example'
+  await w.set({ email: 'lena@harbor.example' })
+  await w.pass(1_000)
+  assert.equal(w.item('10001').rev, rev)
+  hold.open()
+  assert.equal(await text, null)
+  assert.ok((await w.source.content({ id: '10001', rev })).parts.length)
 })
 
 test('the list is made anew a few times for a first look, and once for many marks', async () => {

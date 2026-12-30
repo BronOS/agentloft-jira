@@ -17,9 +17,7 @@ const plural = (n, one, many) => (n === 1 ? one : many.replace('#', String(n)))
 const sizeText = (n) => (n === null ? '' : n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
 
 await view.ready
-/** With the account in it: what the backend says is always of this one. */
-const { issue } = view.params ?? {}
-const send = (message) => view.post({ issue, ...message }).catch(() => {})
+const send = (message) => view.post(message).catch(() => {})
 
 /** The texts, by `description` or a comment's id: { body, says, version }. */
 const texts = new Map()
@@ -242,11 +240,13 @@ async function read() {
     again = false
     for (const part of ['description', ...order.toReversed()]) {
       if (texts.get(part)?.version === version) continue
-      const said = await view.request({ do: 'body', issue, part }).catch(() => null)
+      const said = await view.request({ do: 'body', part }).catch(() => null)
       if (said) write(part, said)
     }
   } while (again)
   reading = false
+  // Only what is here the person can have seen.
+  if (['description', ...order].every((part) => texts.get(part)?.version === version)) void send({ do: 'drawn', version })
   if (first && order.length) {
     first = false
     // To what is new, when it is out of sight.
@@ -280,7 +280,7 @@ let greeting = false
 const hello = async () => {
   if (greeting) return
   greeting = true
-  const head = await view.request({ do: 'hello', issue }).catch(() => null)
+  const head = await view.request({ do: 'hello' }).catch(() => null)
   greeting = false
   if (head) show(head)
 }

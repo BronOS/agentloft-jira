@@ -114,7 +114,6 @@ export default definePlugin({
         // With the account in it: another Jira's issue of the same number is another view.
         key,
         title: cut(`${item.key} ${item.title}`.trim(), 80),
-        params: { issue: key },
         focus: 'take' as const,
         project: from.project,
       }
@@ -138,14 +137,19 @@ export default definePlugin({
       return views.find((v) => 'view' in target && v.placement === target.view)
     }
 
-    ctx.views.onMessage(ISSUE, (message: Json, page: ViewInstance): Json => {
+    ctx.views.onMessage(ISSUE, async (message: Json, page: ViewInstance): Promise<Json> => {
       owners(page.from)
       const m = (message ?? {}) as Record<string, unknown>
-      if (!isKey(m.issue)) return null
-      const key = m.issue as string
-      if (m.do === 'hello') return issues.hello(page, key) as Json
+      if (m.do === 'hello') {
+        // Which issue it shows the host says, never the page.
+        const at = (await ctx.views.list({ view: ISSUE })).find((v) => v.placement === page.placement)?.key
+        return isKey(at) ? issues.hello(page, at) as Json : null
+      }
+      const key = issues.shownBy(page.instance)
+      if (!key) return null
       if (m.do === 'body') return issues.body(key, m.part) as Json
-      if (m.do === 'again') issues.again(key)
+      if (m.do === 'drawn') issues.drawn(page.instance, m.version)
+      else if (m.do === 'again') issues.again(key)
       else if (m.do === 'pictures') void issues.pictures(key)
       return null
     })
@@ -156,7 +160,7 @@ export default definePlugin({
     ctx.actions.on('read', async (target, from) => {
       const view = await viewAt(target, from)
       if (!view?.key) return
-      const read = await issues.mark(view.key)
+      const read = await issues.mark(view.key, { placement: view.placement, client: from.client })
       // Read is done with, as in the list. In a tab it stays: there the person closes what they are done with.
       if (read && view.host === 'overlay') await view.close()
     })

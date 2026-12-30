@@ -51,7 +51,8 @@ export function documentOf({ issue, comments, left }, { me, base, seen = Infinit
   const inText = new Set()
   /**
    * A text names a picture by its file name alone, and Jira documents nothing that ties its media id to an attachment. So it is shown only
-   * when one file alone had that name as the text was last written. The minute more: the file of a pasted picture may come after the text.
+   * when one file alone had that name as the text was last written. The minute more: the file of a pasted picture may come after the text. (A file
+   * that was deleted and followed by another of its name within that minute is taken for it.)
    */
   const pictureAt = (at) => (name) => {
     const same = files.filter((x) => x.name === name && x.at <= at + 60_000)
@@ -95,8 +96,8 @@ export function documentOf({ issue, comments, left }, { me, base, seen = Infinit
     description,
     comments: said,
     left,
-    /** When the last thing in it happened. */
-    last: events.at(-1)?.at ?? 0,
+    /** All that happened in it, by the ids the list's `rev` has. */
+    shows: new Set(events.map((e) => e.id)),
     /** What else somebody did since: { text, time }. */
     changes: events.filter((e) => news(e) && !e.comment).slice(-10).map((e) => ({ text: `${e.by} ${e.text}`, time: isoOf(e.at) })),
     files: files.slice(0, MAX_FILES).map(({ id, name, size, picture }) => ({ id, name, size, picture, inText: inText.has(id) })),
@@ -113,7 +114,8 @@ export function sizeText(size) {
 const LINE = '-----'
 /** A line of a writer's that looks like one of ours is set apart. */
 const LIKE_OURS = /^(?=[-\u2010-\u2015\u2212\u2500\u2501]{5}|\((?:the rest|it is too long|left out))/gim
-const stamp = (time) => (time ? `, ${time.slice(0, 16).replace('T', ' ')} UTC` : '')
+export const plainTime = (time) => `${time.slice(0, 16).replace('T', ' ')} UTC`
+const stamp = (time) => (time ? `, ${plainTime(time)}` : '')
 
 /** What an agent gets with the person's notes: all that the page shows, the oldest comments left out first when it is too long. */
 export function itemText(doc, base) {

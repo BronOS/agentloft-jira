@@ -7,7 +7,7 @@
 // - What is shown stays shown when it can no longer be read, and the page says why. But for one thing: the issues of a Jira that is no
 //   longer set up, or of another one, are gone here at once.
 
-import { documentOf, itemText } from './document.js'
+import { documentOf, itemText, plainTime } from './document.js'
 import { MINUTE } from './limit.js'
 import { timeOf } from './model.js'
 import { loadPictures } from './pictures.js'
@@ -17,6 +17,10 @@ const KEEP_MS = 10 * MINUTE
 const KEEP = 5
 /** agentloft keeps a blob for an hour. */
 const FRESH_MS = 50 * MINUTE
+/** One that no look finds is read again by itself when this has passed: nothing else says that it changed, or is gone. */
+const ALONE_MS = 2 * MINUTE
+/** agentloft waits 10 s for what an agent gets. */
+const TEXT_MS = 7_000
 /** One that could not be read is tried again by itself no sooner. */
 const AGAIN_MS = MINUTE
 
@@ -25,8 +29,7 @@ const NOT_IN = {
   signedOut: { why: 'signedOut', title: 'Jira is not set up', text: 'Its address, your email or the API token is missing in Settings › Plugins › Jira. Save it there, then open this issue from Inbox once more.' },
   other: { why: 'other', title: 'This issue is from another Jira', text: 'The address or the email in Settings › Plugins › Jira is another one since. Close this, and open the issue from Inbox again.' },
 }
-/** Before what an agent gets of one that is gone. */
-const WAS = '(This issue is no longer in Jira, or the person may no longer see it. This is what it said when it was last read.)\n\n'
+const UNSEEN = 'Something new came that is not on this page yet. It comes by itself. Then press Mark read once more.'
 const NONE = { busy: false, failed: 0, later: false, rest: 0 }
 
 const KEY = /^([0-9a-f]{32})\/(\d{1,19})$/
@@ -40,8 +43,10 @@ export const isKey = (key) => typeof key === 'string' && KEY.test(key)
 export class Issues {
   /** By key. */
   #open = new Map()
-  /** The pages there are, by instance: { key, page }. */
+  /** The pages there are, by instance: { key, page, version, shows }. `version`: the one it has drawn, and `shows`: what happened by then. */
   #pages = new Map()
+  /** Never the same again, also after a stop: a page from before may still have the texts of another one. */
+  #version
   #sweeping
   #o
 
@@ -51,12 +56,12 @@ export class Issues {
    */
   constructor(o) {
     this.#o = o
+    this.#version = o.time.now()
   }
 
   /** The person opens one from the list: read anew, unless it is being read. */
   open(key) {
     const e = this.#entry(key)
-    e.knew = this.#item(e)?.at ?? 0
     if (!e.loading) void this.#load(e)
   }
 
@@ -67,6 +72,22 @@ export class Issues {
     if (e.doc ? this.#isOld(e) : !e.trouble) void this.#load(e)
     this.#label(e)
     return this.#head(e)
+  }
+
+  /** Which issue a page shows: only what it was greeted with counts, not what it says. */
+  shownBy(instance) {
+    return this.#pages.get(instance)?.key ?? null
+  }
+
+  /** A page has drawn all of a version: what is in that the person can have seen. */
+  drawn(instance, version) {
+    const p = this.#pages.get(instance)
+    const e = p && this.#open.get(p.key)
+    if (!e?.doc || version !== e.version || version === p.version) return
+    Object.assign(p, { version, shows: e.doc.shows })
+    e.unmarked = null
+    this.#label(e)
+    this.#tell(e)
   }
 
   again(key) {
@@ -123,33 +144,38 @@ export class Issues {
     if (!isKey(key)) throw new Error('This is no issue of Jira’s.')
     const e = this.#entry(key)
     if (this.#notIn(e)) throw new Error(this.#notIn(e).title)
-    if (!e.doc || this.#isOld(e)) await this.#load(e)
+    let giveUp
+    const late = new Promise((go) => (giveUp = this.#o.time.after(TEXT_MS, () => go(true))))
+    const old = (await Promise.race([this.#load(e), late])) || e.trouble
+    giveUp()
     if (!e.doc || this.#notIn(e)) throw new Error(this.#notIn(e)?.title ?? e.trouble?.title ?? 'The issue could not be read.')
-    return (e.trouble === GONE ? WAS : '') + itemText(e.doc, this.#base())
+    const why = e.trouble === GONE ? 'This issue is no longer in Jira, or the person may no longer see it' : 'Jira could not be asked just now'
+    return (old ? `(${why}. This is what it said at ${plainTime(e.readTime)}.)\n\n` : '') + itemText(e.doc, this.#base())
   }
 
   /**
-   * Marks it the other way; as read no more than its page shows, so with something newer it stays unread. Answers whether it is read now, or
+   * Marks it the other way, for a press at a window's page; as read only when that page has drawn the newest news. Answers what it is now, or
    * null when it could not be done, which its page then says.
    */
-  async mark(key) {
+  async mark(key, { placement, client }) {
     const e = this.#open.get(key)
     const item = e && this.#item(e)
-    if (!item || e.marking) return null
+    const at = e && this.#pagesOf(e).find((p) => p.page.placement === placement && p.page.from.client === client)
+    if (!item || e.marking || !at?.shows) return null
     const read = !item.read
     e.marking = true
     e.unmarked = null
     this.#label(e)
     let refused
     try {
-      refused = (await this.#o.source().setRead({ ids: [e.id], read }, e.doc ? e.doc.last : e.knew)).refused[0]?.text
+      refused = read && !at.shows.has(item.rev) ? UNSEEN : (await this.#o.source().setRead({ ids: [e.id], read })).refused[0]?.text
     } catch (err) {
       refused = err?.message ?? 'agentloft could not do it.'
     }
     e.marking = false
     if (refused) e.unmarked = { why: 'unmarked', title: `It is not marked ${read ? 'read' : 'unread'}`, text: refused }
     this.#anew(e)
-    return refused ? null : (this.#item(e)?.read ?? read)
+    return refused ? null : read
   }
 
   /** Its page in the browser; null when it is not here. */
@@ -205,20 +231,19 @@ export class Issues {
     return this.#notIn(e) ? undefined : this.#o.source().item(e.id)
   }
 
-  /** Whether what was read of it is no longer all there is: it changed since, or no look finds it any more, and it may be gone. */
+  /** Whether what was read of it may no longer be all there is. */
   #isOld(e) {
     if (!e.doc) return false
     const updated = this.#o.source().updated(e.id)
-    return updated === undefined ? e.known : updated > e.updated
+    return updated === undefined ? e.trouble !== GONE && this.#o.time.steady() - e.readAt >= ALONE_MS : updated > e.updated
   }
 
   #entry(key) {
     let e = this.#open.get(key)
     if (!e) {
       const [, owner, id] = KEY.exec(key)
-      e = { key, id, owner, whole: null, doc: null, version: 0, updated: 0, known: false, seen: null, knew: 0, trouble: null, failedAt: 0, loading: null, marking: false, unmarked: null, got: new Map(), gotAt: this.#o.time.steady(), tried: new Set(), shown: { ...NONE }, over: new AbortController() }
+      e = { key, id, owner, whole: null, doc: null, version: 0, updated: 0, readAt: 0, readTime: '', seen: null, trouble: null, failedAt: 0, loading: null, marking: false, unmarked: null, got: new Map(), gotAt: this.#o.time.steady(), tried: new Set(), shown: { ...NONE }, over: new AbortController() }
       this.#open.set(key, e)
-      e.knew = this.#item(e)?.at ?? 0
     }
     e.usedAt = this.#o.time.steady()
     this.#sweep()
@@ -247,14 +272,13 @@ export class Issues {
       if (this.#notIn(e)) return
       const whole = await this.#o.source().whole(e.id, { signal })
       if (signal.aborted) return
-      e.whole = whole
+      Object.assign(e, { whole, readAt: this.#o.time.steady(), readTime: new Date(this.#o.time.now()).toISOString() })
       e.trouble = null
       this.#draw(e)
     } catch (err) {
       if (signal.aborted) return
       e.failedAt = this.#o.time.steady()
       e.trouble = err?.kind === 'notFound' ? GONE : wordsFor(whyOf(err) ?? 'odd')
-      if (e.trouble === GONE) e.known = false
     } finally {
       e.loading = null
       // The token it was asked with is another by now.
@@ -268,10 +292,9 @@ export class Issues {
 
   #draw(e) {
     e.updated = timeOf(e.whole.issue.fields?.updated)
-    e.known = this.#o.source().updated(e.id) !== undefined
     e.seen = this.#item(e)?.seen ?? null
     e.doc = documentOf(e.whole, { me: this.#o.account.me, base: this.#base(), seen: e.seen ?? Infinity })
-    e.version++
+    e.version = ++this.#version
   }
 
   /** The same issue, with what is new in it as it is now. */
@@ -303,7 +326,7 @@ export class Issues {
     const out = state === 'failed' && problem?.state === 'signedOut' ? wordsFor(problem.why) : null
     const notice = e.trouble ?? e.unmarked ?? out
     if (!e.doc) return { state: e.loading || !e.trouble ? 'loading' : 'none', notice }
-    const { description: _, last: _l, comments, ...doc } = e.doc
+    const { description: _, shows: _s, comments, ...doc } = e.doc
     return {
       ...doc,
       state: 'ready',
@@ -329,8 +352,11 @@ export class Issues {
 
   #label(e) {
     const item = this.#item(e)
-    const state = { read: item?.read ?? true, busy: e.marking, off: !item, gone: !this.address(e.key) }
-    for (const { page } of this.#pagesOf(e)) this.#o.label(page.placement, state)
+    const pages = this.#pagesOf(e)
+    for (const { page } of pages) {
+      const drawn = pages.some((p) => p.page.placement === page.placement && p.shows)
+      this.#o.label(page.placement, { read: item?.read ?? true, busy: e.marking, off: !item || !drawn, gone: !this.address(e.key) })
+    }
   }
 
   /** Lets go of what no page shows: after some minutes, or when there are more than a few. */

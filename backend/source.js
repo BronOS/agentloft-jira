@@ -5,7 +5,7 @@
 // they may be mentioned. The search says when each issue changed last, and only one that changed since it was read is read again, a few at
 // a time. When Jira says to wait, nothing is asked until then, and the look goes on by itself.
 
-import { background, lanes, Latch, MINUTE } from './limit.js'
+import { background, Latch, MINUTE } from './limit.js'
 import { Feed } from './feed.js'
 import { isId, JiraError } from './http.js'
 import { Keep } from './keep.js'
@@ -27,8 +27,9 @@ const MOST_OLD = 100
 const OLD_MS = 60 * MINUTE
 /** The newest comments of an issue that are read. */
 export const MOST_COMMENTS = 300
-/** Issues read at once, and as many that take too long one after another are no fault of theirs. */
+/** Issues read at once, and for how long a look goes on with more of them: the next one begins with the rest. */
 const AT_ONCE = 4
+const READING_MS = 2 * MINUTE
 /** What is read shows after this, with what else came by then. */
 const SOON_MS = 250
 /** One that could not be read is tried again after this, then twice as long each time. */
@@ -38,6 +39,8 @@ const AGAIN_MAX_MS = 60 * MINUTE
 const REFUSED_MS = 30 * MINUTE
 const MOST_IDS = 100
 const TEXTS_A_MINUTE = 20
+/** While one text is fetched another caller may come back after this. */
+const TEXT_AGAIN_MS = 2_000
 
 const OWN = '(assignee = currentUser() OR reporter = currentUser() OR watcher = currentUser())'
 const NEWEST = 'ORDER BY updated DESC'
@@ -68,9 +71,13 @@ export class Source {
   #old = new Map()
   /** Ends the look there is. */
   #looking = new AbortController()
+  /** Those the last look had no time for: their place in the line of the next one. */
+  #left = new Map()
+  /** The last read of each issue that is being read. */
+  #reading = new Map()
   #soon = null
   #texts = []
-  #slot = lanes(1)
+  #texting = false
   #latch
   #feed
   #keep
@@ -168,36 +175,30 @@ export class Source {
     return this.#feed.page(after)
   }
 
-  /** `upTo`: when what the person has seen of it last happened; all there is, unless it is said. */
-  async setRead(args, upTo = Infinity) {
+  async setRead(args) {
     const { ids, read } = args ?? {}
     if (!Array.isArray(ids) || !ids.length || ids.length > MOST_IDS || !ids.every((i) => typeof i === 'string')) {
       throw this.#o.refusal('badParams', `ids are 1 to ${MOST_IDS} ids of items`)
     }
     if (typeof read !== 'boolean') throw this.#o.refusal('badParams', 'read is true or false')
     const refused = []
-    const marked = new Map()
+    const marks = new Map()
     for (const id of new Set(ids)) {
       const news = this.#box.get(id)?.news
-      const was = this.#marks.of(id)
-      if (news) marked.set(id, this.#marks.put(id, read ? { at: Math.max(Math.min(news.at, upTo), was && !was.unread ? was.at : 0) } : { at: news.at - 1, unread: true }))
+      if (news) marks.set(id, read ? { at: news.at } : { at: news.at - 1, unread: true })
       else refused.push({ id, reason: 'notFound', text: 'It is not in the list any more.' })
     }
-    if (!marked.size) return { done: [], refused }
+    if (!marks.size) return { done: [], refused }
+    const kept = this.#marks.put(marks)
     // Shown before they are kept.
     this.#publish()
     try {
-      // Not in the caller's own call: it may give up, and the marks must not.
-      await this.#aside(() => this.#marks.keep())
+      await kept
+      return { done: [...marks.keys()], refused }
     } catch {
-      for (const [id, undo] of marked) {
-        if (!undo()) continue
-        marked.delete(id)
-        refused.push({ id, reason: 'refused', text: 'agentloft could not keep the mark. Try once more.' })
-      }
       this.#publish()
+      return { done: [], refused: [...refused, ...[...marks.keys()].map((id) => ({ id, reason: 'refused', text: 'agentloft could not keep the mark. Try once more.' }))] }
     }
-    return { done: [...marked.keys()], refused }
   }
 
   /** What an issue says, for a program that sorts; `null` when it is not there, is another by now, or may not be given. */
@@ -211,16 +212,19 @@ export class Source {
     if (this.#texts.length >= TEXTS_A_MINUTE) {
       throw this.#o.refusal('limited', `At most ${TEXTS_A_MINUTE} texts a minute.`, { retryMs: Math.ceil(this.#texts[0] + MINUTE - now) })
     }
+    // One at a time, and nobody waits in line: a caller may be gone when its turn comes.
+    if (this.#texting) throw this.#o.refusal('limited', 'One text is fetched at a time.', { retryMs: TEXT_AGAIN_MS })
+    this.#texting = true
     this.#texts.push(now)
     let whole
     try {
-      // One at a time. Whoever waited may come too late.
-      whole = await this.#slot(() => (there() ? this.whole(id) : null))
-      if (!whole) return null
+      whole = await this.whole(id)
     } catch (e) {
       if (e?.kind === 'notFound' || e?.kind === 'cancelled') return null
       const reason = { auth: 'signedOut', scope: 'signedOut', busy: 'busy', network: 'offline' }[e?.kind] ?? 'refused'
       throw this.#o.refusal('unavailable', say(whyOf(e) ?? 'odd').short, { reason, ...(e?.retryMs ? { retryMs: e.retryMs } : {}) })
+    } finally {
+      this.#texting = false
     }
     // Switched off, or something new meanwhile.
     return there() ? { rev, ...partsOf(whole, { me: this.#o.account.me, base: this.#base() }) } : null
@@ -233,29 +237,31 @@ export class Source {
     return this.#box.get(id)?.updated
   }
 
-  /** What the list says of an issue: { key, title, rev, at, read, seen }; undefined when it is not in it. `at`: its news; `seen`: up to when. */
+  /** What the list says of an issue: { key, title, rev, read, seen }; undefined when it is not in it. `seen`: up to when. */
   item(id) {
     const kept = this.#box.get(id)
     const item = kept && this.#itemOf(kept)
-    return item ? { key: kept.key, title: kept.title, rev: item.rev, at: kept.news.at, read: item.read, seen: seenOf(kept, this.#marks.of(id), this.#marks.since) } : undefined
+    return item ? { key: kept.key, title: kept.title, rev: item.rev, read: item.read, seen: seenOf(kept, this.#marks.of(id), this.#marks.since) } : undefined
   }
 
   /**
    * An issue with its comments, the oldest first: { issue, comments, left }. `left`: how many older ones are not here. The list hears of
    * what is new in it.
    */
-  async whole(id, { signal } = {}) {
+  whole(id, { signal } = {}) {
     const { account } = this.#o
     const owner = this.#owner
     const how = { kind: 'text', signal }
-    const issue = await account.ask('issue', { issue: id }, how)
-    const { comments, total } = await this.#commentsOf(issue, how, MOST_COMMENTS)
-    if (owner !== undefined && owner === this.#owner && this.#box.has(id)) {
-      this.#take(issue, comments, this.#box.get(id).mentioned)
-      this.#publish()
-      void this.#save()
-    }
-    return { issue, comments, left: Math.max(0, total - comments.length) }
+    return this.#alone(id, async () => {
+      const issue = await account.ask('issue', { issue: id }, how)
+      const { comments, total } = await this.#commentsOf(issue, how, MOST_COMMENTS)
+      if (owner !== undefined && owner === this.#owner && this.#box.has(id)) {
+        this.#take(issue, comments, this.#box.get(id).mentioned)
+        this.#publish()
+        void this.#save()
+      }
+      return { issue, comments, left: Math.max(0, total - comments.length) }
+    })
   }
 
   attachment(id, how) {
@@ -263,6 +269,17 @@ export class Source {
   }
 
   // Inside
+
+  /** One read of an issue at a time, so that what was asked for first never comes last. */
+  async #alone(id, read) {
+    const mine = Promise.resolve(this.#reading.get(id)).catch(() => {}).then(read)
+    this.#reading.set(id, mine)
+    try {
+      return await mine
+    } finally {
+      if (this.#reading.get(id) === mine) this.#reading.delete(id)
+    }
+  }
 
   #base() {
     const { site } = this.#o.account
@@ -344,7 +361,7 @@ export class Source {
       this.#at = time.now()
       this.#why = null
       this.#failed = 0
-      ms = this.#settings.minutes * MINUTE
+      ms = this.#left.size ? MINUTE : this.#settings.minutes * MINUTE
     } catch (e) {
       if (account.owner !== owner || e?.kind === 'cancelled') return 0
       this.#why = whyOf(e) ?? 'odd'
@@ -406,6 +423,7 @@ export class Source {
       for (const i of found.filter((x) => !there.has(x.id)).slice(0, MOST_OTHERS)) there.set(i.id, { updated: i.updated, mentioned: true })
       // One with a mention stays for as long as others do, also when it is older than what is looked through.
       const more = [...this.#box.values()].filter((k) => k.mentioned && k.news?.at >= this.#from() && !there.has(k.id)).sort((a, b) => b.news.at - a.news.at)
+      // One over that is let go for good, also when one of the others turns out to be gone.
       if (more.length >= MOST_OLD) cut ||= `Of older issues where you are mentioned, only the newest ${MOST_OLD} are here.`
       const known = new Map(found.map((i) => [i.id, i.updated]))
       for (const { id, updated } of more.slice(0, MOST_OLD)) {
@@ -431,30 +449,43 @@ export class Source {
       const tries = (this.#bad.get(id)?.tries ?? 0) + 1
       this.#bad.set(id, { updated, tries, due: time.steady() + Math.min(AGAIN_MS * 2 ** tries, AGAIN_MAX_MS) })
     }
-    let late = 0
+    /** How many could be read, and why the last of the others could not. */
+    let good = 0
+    let fault
     const read = async ([id, { updated, mentioned }]) => {
+      const had = this.#box.get(id)
       try {
-        const issue = await account.ask('issue', { issue: id }, { signal })
-        const { comments } = await this.#commentsOf(issue, { signal }, 100)
-        still()
-        late = 0
+        await this.#alone(id, async () => {
+          still()
+          // The person opened it, and what came for them is here.
+          if (this.#box.get(id) !== had) return
+          const issue = await account.ask('issue', { issue: id }, { signal })
+          const { comments } = await this.#commentsOf(issue, { signal }, 100)
+          still()
+          this.#take(issue, comments, mentioned)
+        })
+        good++
         // An answer may be older than what the search knows.
-        if (this.#take(issue, comments, mentioned) < updated) later(id, updated)
+        if ((this.#box.get(id)?.updated ?? 0) < updated) later(id, updated)
         else this.#bad.delete(id)
         if (old.has(id)) this.#old.set(id, time.steady())
         this.#publishSoon()
       } catch (e) {
-        const its = e instanceof JiraError && e.retryMs === undefined && (e.late ? ++late < AT_ONCE : !['auth', 'scope', 'network', 'locked', 'cancelled', 'unsafe'].includes(e.kind))
+        const its = e instanceof JiraError && e.retryMs === undefined && (e.late || !['auth', 'scope', 'network', 'locked', 'cancelled', 'unsafe'].includes(e.kind))
         if (!its) throw e
         still()
+        fault = e
         later(id, updated)
         if (e.kind === 'notFound' && this.#box.delete(id)) this.#publishSoon()
       }
     }
+    const place = ([id]) => this.#left.get(id) ?? this.#left.size
+    wanted.sort((a, b) => place(a) - place(b))
     // The first failure that is about all requests ends the look, and what is on its way. What is read by then stays.
     let end
+    const over = now + READING_MS
     const work = async () => {
-      while (!end && wanted.length) {
+      while (!end && wanted.length && time.steady() < over) {
         await read(wanted.shift()).catch((e) => {
           end ??= e
           this.#looking.abort()
@@ -462,7 +493,10 @@ export class Source {
       }
     }
     await Promise.all(Array.from({ length: AT_ONCE }, work))
+    this.#left = new Map(wanted.map(([id], n) => [id, n]))
     if (end) throw end
+    // All that time and nothing came: that is no fault of the issues.
+    if (wanted.length && !good) throw fault
   }
 
   /** The issues a JQL finds, the newest first: { found: [{ id, updated, project }], cut }. */
@@ -501,15 +535,11 @@ export class Source {
     return { comments: sorted, total }
   }
 
-  /**
-   * Keeps what was read of an issue, unless a later state of it was read meanwhile. Answers when the one that is kept was last changed.
-   */
+  /** Keeps what was read of an issue, unless a later state of it is here: not all of Jira's servers know of a change at once. */
   #take(issue, comments, mentioned) {
     const kept = keptOf(issue, comments, { me: this.#o.account.me ?? '', from: this.#from(), mentioned })
     if (!kept) throw new JiraError('bad', 'Jira’s answer is no issue.')
     const had = this.#box.get(kept.id)
-    if (had && had.updated > kept.updated) return had.updated
-    this.#box.set(kept.id, kept)
-    return kept.updated
+    if (!(had?.updated > kept.updated)) this.#box.set(kept.id, kept)
   }
 }

@@ -30,7 +30,9 @@ In the agentloft checkout (`../agentloft`): `docs/plugins/guide.md` is the plugi
 - Own issues are one search (assignee, reporter, watcher; the 300 that changed last). Jira cannot search for mentions: the issues that changed
   in the same projects are read, 7 days back and 100 at most. A setting switches it off. A mention that is older stays while the issue can be
   read, which is asked once an hour; the newest 100 of those.
-- Mark read on an issue's page is about what that page shows: something newer stays unread. Inbox's own mark is about the newest news.
+  One over that is let go for good, also when another of them turns out to be gone.
+- Mark read on an issue's page needs the page to have drawn the newest news (`drawn`): before that it marks nothing and says so. Inbox's own
+  mark is about the newest news.
 
 ## Commands
 
@@ -49,12 +51,14 @@ In the agentloft checkout (`../agentloft`): `docs/plugins/guide.md` is the plugi
   (`test/adf.test.mjs`, `test/draw.test.mjs`, `e2e/issue.spec.ts`).
 - No token, address or word of an issue is in a log or an error; the storage has the list, the marks and no whole issue (`e2e/jira.spec.ts`).
 - A limit of Jira's stops every request until it is over, and then it goes on by itself (`test/limit.test.mjs`, `test/source.test.mjs`).
-- An open issue is its account and its number together (`keyOf` in `issues.js`): in the view's `key`, its `params` and every message, so that
-  another Jira's issue of the same number never gets into its page or to an agent (`test/issues.test.mjs`).
-- What was asked for earlier never replaces what was read later: `source.js` compares Jira's own `updated`, and a change of the settings ends the
-  look there is (`test/source.test.mjs`).
+- An open issue is its account and its number together (`keyOf` in `issues.js`), the view's `key`. Which one a page shows is asked
+  of the host by its placement, never of the page, so another Jira's issue of the same number never gets there or to an agent
+  (`test/issues.test.mjs`, `deno-test/main_test.ts`).
+- What was asked for earlier never replaces what was read later: one read of an issue at a time, and a change of the settings ends the look there
+  is. A look reads issues for two minutes at most, and the next one begins with those that are left (`test/source.test.mjs`).
 - A picture stands in a text only when one file alone can be meant, since Jira names it there by its file name. Else its name stands there and
   the files are shown below (`test/document.test.mjs`).
+- A link whose words name another host says where it goes. `www.` alone is no other host.
 - With another site or email nothing of the last one is shown, kept or answered (`test/account.test.mjs`, `test/issues.test.mjs`).
 - No test reaches Atlassian or uses a real account, and every issue in them is made up. No private data in this repository.
 - No link out of this folder may be in it (`node_modules` included): agentloft then refuses to link it.

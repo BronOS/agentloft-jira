@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { Jira } from '../testkit/jira/jira.js'
 import { comment, issue, MAREK } from '../testkit/jira/issues.js'
 import { WHYS, say } from '../backend/words.js'
-import { MINUTE, START, world } from './world.mjs'
+import { gate, MINUTE, START, world } from './world.mjs'
 
 const one = () => [issue(START, 1, { comments: [comment(START, MAREK, 30, 'Hello')] })]
 const make = (o = {}, jira = {}) => world({ jira: new Jira({ issues: one(), ...jira }), ...o })
@@ -133,6 +133,30 @@ test('Jira says to wait when it is asked for the cloud id: that is no wrong toke
   w.before = async () => {}
   await w.pass(2 * MINUTE)
   assert.deepEqual([why(w), w.list().length], [null, 1])
+})
+
+test('another sign-in comes all at once: nothing is asked with it for the list of the last one', async () => {
+  const w = await make().begin()
+  const { digest } = crypto.subtle
+  const hold = gate()
+  crypto.subtle.digest = async (...a) => (await hold, digest.apply(crypto.subtle, a))
+  try {
+    const others = []
+    w.before = async (_, init) => {
+      if (init.headers.authorization?.includes(btoa('lena@h').slice(0, 8))) others.push(w.account.owner)
+    }
+    const was = w.account.owner
+    const saved = w.set({ email: 'lena@harbor.example' })
+    await w.settle()
+    await w.source.content({ id: '10001', rev: w.item('10001').rev }).catch(() => {})
+    assert.deepEqual(others, [])
+    hold.open()
+    await saved
+    await w.pass(1_000)
+    assert.ok(others.length && !others.includes(was))
+  } finally {
+    crypto.subtle.digest = digest
+  }
 })
 
 test('Test asks anew, also while another question about it is on its way', async () => {
