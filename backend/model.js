@@ -32,15 +32,15 @@ function changeOf(items, me) {
   if (description && inWiki(description.toString, me) && !inWiki(description.fromString, me)) return { text: 'mentioned you in the description', mention: true }
   // `toString` is Jira's own name for the new value, and a function of every object that has none.
   const now = (i) => (typeof i.toString === 'string' ? clean(i.toString, MAX.label) : '')
-  if (status && now(status)) return { text: `changed the status to ${now(status)}` }
+  if (status && now(status)) return { text: `changed the status to ${now(status)}`, status: { from: clean(status.fromString, MAX.label), to: now(status) } }
   if (assignee) return { text: now(assignee) ? `assigned it to ${now(assignee)}` : 'took the assignee away' }
   if (priority && now(priority)) return { text: `changed the priority to ${now(priority)}` }
   return null
 }
 
 /**
- * Everything that happened in an issue, the oldest first: { id, at, by, mine, text, mention, comment? }. `text` is what a person did,
- * to stand after their name.
+ * Everything that happened in an issue, the oldest first: { id, at, by, mine, text, mention, comment?, status? }. `text` is what a person
+ * did, to stand after their name; `status`: { from, to }, when it says that the status changed.
  * @param {any} issue as `issue` answers it @param {any[]} comments of it @param {string} me the person's account id
  */
 export function eventsOf(issue, comments, me) {
@@ -61,7 +61,7 @@ export function eventsOf(issue, comments, me) {
     const mine = by.id === me
     const change = changeOf(listOf(h.items), me)
     // Whatever the person changed: they were there.
-    if (change || mine) out.push({ id: `h${h.id}`, at, by: by.name, mine, text: change?.text ?? 'changed it', mention: !mine && Boolean(change?.mention) })
+    if (change || mine) out.push({ id: `h${h.id}`, at, by: by.name, mine, text: change?.text ?? 'changed it', mention: !mine && Boolean(change?.mention), ...(change?.status ? { status: change.status } : {}) })
   }
   const made = timeOf(f.created)
   const maker = personOf(f.creator ?? f.reporter)
@@ -134,6 +134,12 @@ export const isKept = (k) =>
  * An issue they marked unread stays so, whatever they did in it before.
  */
 export const seenOf = (kept, mark, since) => (mark?.unread ? mark.at : Math.max(mark?.at ?? 0, since, kept.mine))
+
+/**
+ * When the person last read an issue, or was in it; 0 when that is not known, as before their first mark. Not the same as `seenOf`, which
+ * is the time of the news they have read.
+ */
+export const lastReadOf = (kept, mark) => (mark?.unread ? 0 : Math.max(mark?.when ?? 0, kept.mine))
 
 /** The feed's item, or null while there is no news in it since `from`. */
 export function itemOf(kept, seen, from) {

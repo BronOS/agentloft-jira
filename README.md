@@ -1,7 +1,7 @@
 # Jira for agentloft
 
 A plugin for [agentloft](https://github.com/BronOS/agentloft): it gives Inbox the issues of your Jira that have news for you, and shows an
-issue when you open it there: its description, its comments with the new ones marked, and its pictures.
+issue when you open it there: its description and its files, and beside them its comments, with what is new since you last read it in a box.
 
 An issue has news when somebody else commented on it, changed its status, its assignee or its priority, gave it to you or mentioned you. It
 looks at the issues that are assigned to you, that you reported and that you watch, and for mentions also at what changed in the projects of

@@ -8,6 +8,7 @@ import { eventsOf, personOf, timeOf } from './model.js'
 /** One message to the page is 1 MiB at most. */
 const MAX_BODY = 900_000
 const MAX_FILES = 200
+const MAX_LABELS = 50
 /** agentloft gives an agent 40 KiB of an item, and what is over is cut at the end, where the newest is. */
 const ITEM_BYTES = 38 * 1024
 /** Of the feed's `content`. */
@@ -43,9 +44,10 @@ function bodyOf(doc, o) {
 /**
  * The document of an issue.
  * @param {{ issue: any, comments: any[], left: number }} whole
- * @param {{ me: string | null, base?: string, seen?: number }} o `seen`: what somebody else did after it is new
+ * @param {{ me: string | null, base?: string, seen?: number, last?: number }} o `seen`: what somebody else did after it is new;
+ *   `last`: when the person last read it, 0 when that is not known
  */
-export function documentOf({ issue, comments, left }, { me, base, seen = Infinity }) {
+export function documentOf({ issue, comments, left }, { me, base, seen = Infinity, last = 0 }) {
   const f = isObject(issue.fields) ? issue.fields : {}
   const files = filesOf(issue)
   const inText = new Set()
@@ -63,7 +65,8 @@ export function documentOf({ issue, comments, left }, { me, base, seen = Infinit
   const body = (doc, at) => bodyOf(doc, { me: me ?? undefined, base, picture: pictureAt(at) })
   const news = (e) => !e.mine && e.at > seen
   const events = eventsOf(issue, comments, me ?? '')
-  const isNew = new Set(events.filter(news).map((e) => e.id))
+  const fresh = events.filter(news)
+  const isNew = new Set(fresh.map((e) => e.id))
   const said = comments.map((c, i) => {
     const at = timeOf(c.created)
     const by = personOf(c.author)
@@ -79,6 +82,7 @@ export function documentOf({ issue, comments, left }, { me, base, seen = Infinit
       ...body(c.body, timeOf(c.updated) || at),
     }
   })
+  const colour = Object.hasOwn(COLOURS, f.status?.statusCategory?.key) ? COLOURS[f.status.statusCategory.key] : 'neutral'
   const description = body(f.description, timeOf(f.updated) || Infinity)
   const who = (user) => (isObject(user) ? { name: personOf(user).name, me: Boolean(me) && user.accountId === me } : null)
   return {
@@ -88,18 +92,27 @@ export function documentOf({ issue, comments, left }, { me, base, seen = Infinit
     project: clean(f.project?.name, 120),
     type: clean(f.issuetype?.name, 40),
     status: clean(f.status?.name, 40),
-    colour: Object.hasOwn(COLOURS, f.status?.statusCategory?.key) ? COLOURS[f.status.statusCategory.key] : 'neutral',
+    colour,
     priority: clean(f.priority?.name, 40),
     assignee: who(f.assignee),
     reporter: who(f.reporter),
     created: isoOf(timeOf(f.created)),
+    updated: isoOf(timeOf(f.updated)),
+    /** A day of the calendar, in no zone: `2027-01-09`. */
+    due: typeof f.duedate === 'string' && /^\d{4}-\d\d-\d\d$/.test(f.duedate) && timeOf(f.duedate) ? f.duedate : null,
+    labels: (Array.isArray(f.labels) ? f.labels : []).slice(0, MAX_LABELS).map((l) => clean(l, 80)).filter(Boolean),
     description,
     comments: said,
     left,
     /** All that happened in it, by the ids the list's `rev` has. */
     shows: new Set(events.map((e) => e.id)),
-    /** What else somebody did since: { text, time }. */
-    changes: events.filter((e) => news(e) && !e.comment).slice(-10).map((e) => ({ text: `${e.by} ${e.text}`, time: isoOf(e.at) })),
+    /** What else somebody did since: { by, act, text, time, status? }. Jira names a status in a change without its colour: only that of now is known. */
+    changes: fresh
+      .filter((e) => !e.comment)
+      .slice(-10)
+      .map((e) => ({ by: e.by, act: e.text, text: `${e.by} ${e.text}`, time: isoOf(e.at), ...(e.status ? { status: { ...e.status, colour: e.status.to === clean(f.status?.name, 40) ? colour : 'neutral' } } : {}) })),
+    /** Since when all of that is new: only when it is known, and nothing new is older. */
+    since: last && last >= seen && fresh.length && fresh.every((e) => e.at > last) ? isoOf(last) : null,
     files: files.slice(0, MAX_FILES).map(({ id, name, size, picture }) => ({ id, name, size, picture, inText: inText.has(id) })),
     more: Math.max(0, files.length - MAX_FILES),
   }
@@ -131,6 +144,10 @@ export function itemText(doc, base) {
     ...(doc.priority ? [`Priority: ${doc.priority}`] : []),
     `Assigned to: ${person(doc.assignee)}`,
     `Reported by: ${person(doc.reporter)}`,
+    ...(doc.due ? [`Due: ${doc.due}`] : []),
+    ...(doc.created ? [`Created: ${plainTime(doc.created)}`] : []),
+    ...(doc.updated ? [`Changed: ${plainTime(doc.updated)}`] : []),
+    ...(doc.labels.length ? [`Labels: ${doc.labels.join(', ')}`] : []),
     ...(named.length ? [`Attached, not opened: ${named.join(', ')}${others > 0 ? ` and ${others} more` : ''}`] : []),
     ...doc.changes.map((c) => `New: ${c.text}${stamp(c.time)}`),
     '',

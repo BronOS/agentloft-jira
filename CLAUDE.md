@@ -16,7 +16,8 @@ In the agentloft checkout (`../agentloft`): `docs/plugins/guide.md` is the plugi
   the list and tells what changed (it knows nothing of Jira), `keep.js` keeps the list. `words.js` has every trouble in words.
 - `issues.js` has what is open, `document.js` what its page and an agent get, `pictures.js` its pictures. `adf.js` makes Jira's document format a
   tree of allowed elements and that tree a text; `views/issue/draw.js` builds the elements one by one.
-- `views/settings/` is the Account card in Settings, `views/issue/` one issue.
+- `views/settings/` is the Account card in Settings, `views/issue/` one issue: `issue.js` draws it, `words.js` says what stands where (no page in
+  it, so node tests it), `place.js` keeps the place in its two columns or its one, and puts the notes' numbers beside the comments.
 - `testkit/agentloft.mjs` and `inbox.mjs`: the places that find the other checkouts. `testkit/jira/`: Jira for the tests: `jira.js` answers as
   Atlassian's reference says, `atlassian.js` takes the place of `backend/atlassian.js`, `issues.js` and `harbor.js` are made-up issues.
 - `e2e/agentloft.ts`: what the specs take from the checkout. `e2e/jira.ts` links a copy of the plugin, with the stand-in in it, in a test
@@ -31,6 +32,8 @@ In the agentloft checkout (`../agentloft`): `docs/plugins/guide.md` is the plugi
   in the same projects are read, 7 days back and 100 at most. A setting switches it off. A mention that is older stays while the issue can be
   read, which is asked once an hour; the newest 100 of those.
   One over that is let go for good, also when another of them turns out to be gone.
+- A mark also keeps when it was made (`when`), for "New since …" on the page. That is said only when it is known and nothing new is older;
+  else the page says "New".
 - Mark read on an issue's page needs the page to have drawn the newest news (`drawn`): before that it marks nothing and says so. Inbox's own
   mark is about the newest news.
 

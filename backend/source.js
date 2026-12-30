@@ -10,7 +10,7 @@ import { Feed } from './feed.js'
 import { isId, JiraError } from './http.js'
 import { Keep } from './keep.js'
 import { Marks } from './marks.js'
-import { isKept, itemOf, keptOf, seenOf, timeOf } from './model.js'
+import { isKept, itemOf, keptOf, lastReadOf, seenOf, timeOf } from './model.js'
 import { partsOf } from './document.js'
 import { say, whyOf } from './words.js'
 
@@ -185,7 +185,7 @@ export class Source {
     const marks = new Map()
     for (const id of new Set(ids)) {
       const news = this.#box.get(id)?.news
-      if (news) marks.set(id, read ? { at: news.at } : { at: news.at - 1, unread: true })
+      if (news) marks.set(id, read ? { at: news.at, when: this.#o.time.now() } : { at: news.at - 1, unread: true })
       else refused.push({ id, reason: 'notFound', text: 'It is not in the list any more.' })
     }
     if (!marks.size) return { done: [], refused }
@@ -237,11 +237,13 @@ export class Source {
     return this.#box.get(id)?.updated
   }
 
-  /** What the list says of an issue: { key, title, rev, read, seen }; undefined when it is not in it. `seen`: up to when. */
+  /** What the list says of an issue: { key, title, rev, read, seen, last }; undefined when it is not in it. `seen`: up to when; `last`: when
+   *  the person read it, 0 when that is not known. */
   item(id) {
     const kept = this.#box.get(id)
     const item = kept && this.#itemOf(kept)
-    return item ? { key: kept.key, title: kept.title, rev: item.rev, read: item.read, seen: seenOf(kept, this.#marks.of(id), this.#marks.since) } : undefined
+    const mark = this.#marks.of(id)
+    return item ? { key: kept.key, title: kept.title, rev: item.rev, read: item.read, seen: seenOf(kept, mark, this.#marks.since), last: lastReadOf(kept, mark) } : undefined
   }
 
   /**

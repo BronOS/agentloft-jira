@@ -22,24 +22,42 @@
       </div>
       <p id="waiting" hidden></p>
     </div>
-    <!-- The notes' numbers stand in its left padding. -->
+    <!-- The issue and its comments: side by side with room for both, else one after the other. The notes' numbers stand in their left padding. -->
     <main id="issue" hidden>
-      <h1 id="title"></h1>
-      <dl id="facts"></dl>
-      <ul id="changes" aria-label="New since you last looked" hidden></ul>
-      <section>
-        <h2>Description</h2>
-        <div id="description" class="body"></div>
-      </section>
-      <section id="attached" hidden>
-        <h2>Attachments</h2>
-        <div id="files"></div>
-      </section>
-      <section id="said">
-        <h2 id="count">Comments</h2>
+      <div id="about" role="region" aria-label="The issue">
+        <p id="kind"></p>
+        <h1 id="title"></h1>
+        <div id="line"></div>
+        <details id="more">
+          <summary>More</summary>
+          <dl id="facts"></dl>
+        </details>
+        <section>
+          <h2>Description</h2>
+          <div id="description" class="body"></div>
+        </section>
+        <section id="attached" hidden>
+          <h2>Files</h2>
+          <div id="files"></div>
+        </section>
+      </div>
+      <div id="talk" role="region" aria-label="Comments" hidden>
+        <header>
+          <h2>Comments</h2>
+          <span id="count"></span>
+        </header>
         <p id="left" class="aside" hidden></p>
-        <div id="comments"></div>
-      </section>
+        <details id="earlier" hidden>
+          <summary></summary>
+          <div id="folded"></div>
+        </details>
+        <div id="recent"></div>
+        <section id="new" class="news" aria-labelledby="since" hidden>
+          <header><h3 id="since"></h3></header>
+          <ul id="changes" aria-label="Changes"></ul>
+          <div id="fresh"></div>
+        </section>
+      </div>
     </main>
     <div id="news" role="status"></div>
     <div id="goes" class="strip" hidden></div>

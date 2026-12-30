@@ -52,7 +52,7 @@ function query(values) {
 /** What the list needs of an issue, to see which are to be read, and where to look for mentions. */
 const SEARCHED = 'updated,project'
 /** What an issue is read with. */
-const FIELDS = 'summary,status,priority,issuetype,project,created,updated,creator,reporter,assignee,description,comment,attachment'
+const FIELDS = 'summary,status,priority,issuetype,project,created,updated,creator,reporter,assignee,description,comment,attachment,duedate,labels'
 
 /**
  * Every address the plugin can call, all GET. Pages of https://developer.atlassian.com/cloud/jira/platform/rest/v3/ but for the first.

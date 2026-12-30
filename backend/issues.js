@@ -292,8 +292,9 @@ export class Issues {
 
   #draw(e) {
     e.updated = timeOf(e.whole.issue.fields?.updated)
-    e.seen = this.#item(e)?.seen ?? null
-    e.doc = documentOf(e.whole, { me: this.#o.account.me, base: this.#base(), seen: e.seen ?? Infinity })
+    const item = this.#item(e)
+    e.seen = item?.seen ?? null
+    e.doc = documentOf(e.whole, { me: this.#o.account.me, base: this.#base(), seen: e.seen ?? Infinity, last: item?.last })
     e.version = ++this.#version
   }
 

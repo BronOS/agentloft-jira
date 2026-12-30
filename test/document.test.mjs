@@ -12,7 +12,7 @@ const whole = (o, left = 0) => {
 }
 const me = { me: SAM.accountId, base: 'https://harbor.atlassian.net' }
 const FULL = {
-  summary: 'Checkout retries answer twice', status: 'In progress', priority: 'High', type: 'Bug',
+  summary: 'Checkout retries answer twice', status: 'In progress', priority: 'High', type: 'Bug', duedate: '2027-01-09', labels: ['shop', 'cards'],
   description: doc(p('It answers twice.'), picture('log.png')),
   comments: [c(SAM, 90, 'I look at it.'), c(MAREK, 60, doc(p(mention(SAM), ' I can reproduce it.')), { jsdPublic: false }), c(LENA, 5, 'Any news?', { visibility: { type: 'role', value: 'Developers' } })],
   changes: [change(START, LENA, 40, { status: ['To do', 'In progress'] }), change(START, LENA, 200, { priority: ['Low', 'High'] })],
@@ -25,8 +25,27 @@ test('what the page shows: the facts, what is new since it was seen, and the fil
   assert.deepEqual(d.comments.map((x) => [x.who, x.mine, x.isNew, x.tag]), [['Sam Wells', true, false, ''], ['Marek Novak', false, true, 'Internal note'], ['Lena Fischer', false, true, 'Only for Developers']])
   assert.deepEqual(d.changes.map((x) => x.text), ['Lena Fischer changed the status to In progress'])
   assert.deepEqual(d.files.map((f) => [f.name, f.picture, f.inText]), [['log.png', true, true], ['trace.txt', false, false], ['other.png', true, false]])
+  assert.deepEqual(d.changes.map((x) => [x.by, x.act, x.status]), [['Lena Fischer', 'changed the status to In progress', { from: 'To do', to: 'In progress', colour: 'blue' }]])
+  assert.deepEqual([d.due, d.labels, d.updated], ['2027-01-09', ['shop', 'cards'], '2026-12-28T11:55:00.000Z'])
   const seen = documentOf(whole(FULL), me)
   assert.deepEqual([seen.comments.some((x) => x.isNew), seen.changes], [false, []])
+})
+
+test('since when it is new is said only when that is known, and nothing new is older', () => {
+  const since = (seen, last) => documentOf(whole(FULL), { ...me, seen: START - seen * MINUTE, ...(last === undefined ? {} : { last: last && START - last * MINUTE }) }).since
+  assert.equal(since(70, 65), '2026-12-28T10:55:00.000Z')
+  assert.equal(since(70, 70), '2026-12-28T10:50:00.000Z')
+  assert.deepEqual([since(70), since(70, 0)], [null, null], 'not known')
+  assert.equal(since(70, 50), null, 'the comment 60 minutes ago is new, and older than that')
+  assert.equal(since(70, 90), null, 'the person was there, but what came until later counts as seen')
+  assert.equal(since(1, 1), null, 'nothing is new')
+})
+
+test('a day that is none, or no due date, is not shown; nor is a colour that is not known', () => {
+  for (const duedate of [undefined, null, '', 'soon', '2027-13-45', 7, '2027-01-09T00:00:00Z']) assert.equal(documentOf(whole({ duedate }), me).due, null)
+  assert.deepEqual(documentOf({ issue: { id: '1', key: 'X-1', fields: { labels: 'x' } }, comments: [], left: 0 }, me).labels, [])
+  const d = documentOf(whole({ status: 'Done', changes: [change(START, LENA, 40, { status: ['To do', 'In review'] }), change(START, LENA, 30, { status: ['In review', 'Done'] })] }), { ...me, seen: START - 70 * MINUTE })
+  assert.deepEqual(d.changes.map((x) => x.status.colour), ['neutral', 'green'])
 })
 
 test('a picture stands in a text only when no other file can be meant: one alone had its name when the text was written', () => {
@@ -52,6 +71,10 @@ Status: In progress
 Priority: High
 Assigned to: Sam Wells (the person)
 Reported by: Lena Fischer
+Due: 2027-01-09
+Created: 2026-12-08 12:00 UTC
+Changed: 2026-12-28 11:55 UTC
+Labels: shop, cards
 Attached, not opened: log.png (1000 B), trace.txt (2 KB), other.png (1000 B)
 New: Lena Fischer changed the status to In progress, 2026-12-28 11:20 UTC
 

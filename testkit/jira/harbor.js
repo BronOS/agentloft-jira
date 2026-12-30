@@ -6,6 +6,9 @@ const cell = (type, words) => node(type, [p(words)])
 const row = (type, ...words) => node('tableRow', words.map((w) => cell(type, w)))
 const item = (...content) => node('listItem', content)
 
+/** The date so many days from now, as Jira writes a due date. */
+export const day = (now, days) => new Date(now + days * 86_400_000).toISOString().slice(0, 10)
+
 /** @param {number} now @param {{ files?: Record<string, string> }} [o] pictures in base64, by attachment (501, 502) */
 export function harbor(now, { files = {} } = {}) {
   const c = (...a) => comment(now, ...a)
@@ -14,7 +17,7 @@ export function harbor(now, { files = {} } = {}) {
     files,
     issues: [
       issue(now, 212, {
-        summary: 'Checkout retries answer twice', status: 'In progress', priority: 'High', type: 'Bug', created: 4_300,
+        summary: 'Checkout retries answer twice', status: 'In progress', priority: 'High', type: 'Bug', created: 4_300, duedate: day(now, 10), labels: ['payments', 'customers'],
         description: doc(
           p('When a payment is slow, the shop asks again and the customer gets ', text('two receipts', 'strong'), '. It happens with cards that need a code.'),
           node('heading', [text('To see it')], { level: 2 }),

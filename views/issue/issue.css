@@ -1,50 +1,72 @@
-/* One issue, as in docs/ux/screens/inbox.html of agentloft (an opened item). What people wrote is all inside .body and has no class of its
+/* One issue, as in docs/ux/screens/jira-issue.html of agentloft (side by side). The accent means one thing here: new since it was last read. What people wrote is all inside .body and has no class of its
    own, so nothing of it can look like the page's parts around it. */
-html { height: 100%; color-scheme: light; }
+html { height: 100%; overflow: clip; color-scheme: light; }
 /* agentloft names the scheme here and leaves the browser's own as it is (0.10.1). */
 html[data-scheme='dark'] { color-scheme: dark; }
-body { margin: 0; min-height: 100%; background: var(--al-bg); color: var(--al-fg); font: 14px/1.55 var(--al-font-ui); overflow-wrap: break-word;
+body { container: page / inline-size; display: flex; flex-direction: column; height: 100%; margin: 0; overflow: clip; background: var(--al-bg); color: var(--al-fg); font: 14px/1.55 var(--al-font-ui); overflow-wrap: break-word;
   --grey: light-dark(#e9e9ec, #3a3a40); --grey-ink: light-dark(#44474f, #d5d6dc);
   --blue: light-dark(#dfeafd, #1f3557); --blue-ink: light-dark(#0b4aa2, #a9caff);
   --green: light-dark(#dcf3e3, #1d3f2b); --green-ink: light-dark(#17603a, #9fe0b7);
   --yellow: light-dark(#fdf0cf, #463813); --yellow-ink: light-dark(#6b4b00, #f2d587);
   --red: light-dark(#fde3e0, #512622); --red-ink: light-dark(#9c2416, #ffb9ae);
+  --alarm: light-dark(#b3311f, #ff9d8e);
   --purple: light-dark(#ece4fb, #392c58); --purple-ink: light-dark(#5a35a6, #d0bbff); }
 [hidden] { display: none !important; }
 
-#told { display: flow-root; padding: 0 28px 0 40px; }
+#told { flex: none; display: flow-root; padding: 0 28px 0 40px; }
 #notice { max-width: 72ch; margin-top: 14px; }
 #waiting { margin: 22px 0; max-width: 72ch; color: var(--al-fg-muted); }
 
-/* The left 40 px are for the numbers of the notes. */
-#issue { box-sizing: border-box; padding: 22px 28px 40px 40px; }
+/* One column, that scrolls as a whole. The left 40 px are for the numbers of the notes. */
+#issue { position: relative; flex: 1; min-height: 0; box-sizing: border-box; overflow: auto; padding: 22px 28px 48px 40px; }
 #issue > * { max-width: 760px; }
-#title { margin: 0 0 12px; font-size: var(--al-text-xl); line-height: 1.3; overflow-wrap: anywhere; }
+#talk { margin-top: 28px; }
+#kind { margin: 0 0 2px; color: var(--al-fg-subtle); font-size: var(--al-text-s); overflow-wrap: anywhere; }
+#title { margin: 0; font-size: var(--al-text-xl); line-height: 1.3; overflow-wrap: anywhere; text-wrap: balance; }
 
-#facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 18px; font-size: var(--al-text-m); }
+#line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 10px; color: var(--al-fg-muted); font-size: var(--al-text-m); overflow-wrap: anywhere; }
+b { font-weight: 600; }
+#line b, .alarm { font-weight: 600; }
+#line b { color: var(--al-fg); }
+#line .alarm, .alarm b { color: var(--alarm); }
+/* A press anywhere on what has the pointer acts, and nothing else has it. */
+:is(button, summary, [role='link']) { cursor: pointer; }
+#more > summary, #earlier > summary { width: fit-content; color: var(--al-fg-subtle); font-size: var(--al-text-m); }
+#more > summary { margin-top: 6px; }
+#earlier > summary { padding: 6px 0; color: var(--al-fg-muted); font-weight: 600; }
+#facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 8px 0 0; font-size: var(--al-text-m); }
 #facts > div { display: contents; }
 #facts dt { color: var(--al-fg-subtle); }
 #facts dd { margin: 0; overflow-wrap: anywhere; }
 
-#changes { margin: 0 0 18px; padding: 0; list-style: none; }
-#changes li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 3px 0; }
-time, .comment small { color: var(--al-fg-subtle); font-size: var(--al-text-s); font-variant-numeric: tabular-nums; }
-.new { padding: 0 6px; border-radius: 99px; background: var(--al-accent); color: var(--al-accent-fg); font-size: 11px; font-weight: 600; line-height: 17px; user-select: none; }
-
-section { margin-top: 26px; }
+time, .comment small, #count { color: var(--al-fg-subtle); font-size: var(--al-text-s); font-variant-numeric: tabular-nums; }
+section { margin-top: 28px; }
 h2 { margin: 0 0 8px; font-size: var(--al-text-l); line-height: 1.35; }
 .aside { margin: 0 0 8px; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
 
-.comment { padding: 12px 0; border-top: 1px solid var(--al-border); scroll-margin-top: 12px; }
-.comment > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin-bottom: 4px; }
-.comment > header h3 { margin: 0; font-size: inherit; line-height: inherit; overflow-wrap: anywhere; }
-/* What is new has a line of the accent where its rule is, not beside it: that place is the notes'. */
-.comment[data-new] { border-top-color: var(--al-accent); }
+#talk > header { display: flex; align-items: baseline; gap: 10px; padding-bottom: 6px; }
+#talk > header h2 { margin: 0; }
+
+.comment { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 0 11px; padding: 12px 0; scroll-margin-top: 12px; }
+.comment + .comment, #earlier[open]:not([hidden]) + #recent > :first-child { border-top: 1px solid var(--al-border); }
+.comment header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin-bottom: 3px; }
+.comment header h3 { margin: 0; font-size: inherit; line-height: inherit; font-weight: 650; overflow-wrap: anywhere; }
+.face { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--grey); color: var(--grey-ink); font-size: 10.5px; font-weight: 650; line-height: 1; user-select: none; }
+.face::before { content: attr(data-initials); }
+
+.news { margin-top: 6px; border: 1px solid color-mix(in srgb, var(--al-accent) 45%, var(--al-border)); border-radius: var(--al-radius-l); background: var(--al-surface-1); overflow: clip; }
+.news > header { padding: 9px 16px; background: var(--al-accent-soft); }
+.news > header h3 { margin: 0; font-size: var(--al-text-m); line-height: 1.35; }
+#changes { margin: 0; padding: 12px 16px; list-style: none; }
+#changes li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; overflow-wrap: anywhere; }
+#changes li + li { margin-top: 6px; }
+#fresh > .comment { padding: 12px 16px; }
+#changes:not([hidden]) + #fresh > :first-child { border-top: 1px solid var(--al-border); }
 
 .files { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: var(--al-text-s); }
 .files li { max-width: 100%; box-sizing: border-box; padding: 4px 9px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); overflow-wrap: anywhere; }
 .files span { margin-left: 7px; color: var(--al-fg-subtle); }
-.line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+#pictures { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; color: var(--al-fg-muted); font-size: var(--al-text-s); }
 .loose { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-top: 12px; }
 .loose figure { max-width: min(100%, 340px); margin: 0; }
 .loose img { max-height: 240px; width: auto; }
@@ -87,13 +109,13 @@ img { max-width: 100%; height: auto; vertical-align: middle; border-radius: 3px;
 .body [data-kind='caption'] { margin-top: -6px; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
 .body details { margin: 0 0 10px; padding: 0 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); }
 .body details[open] { padding-bottom: 10px; }
-.body summary { padding: 7px 0; font-weight: 550; cursor: default; }
+.body summary { margin: 0 -12px; padding: 7px 12px; font-weight: 550; }
 .wide { max-width: 100%; margin: 0 0 10px; overflow-x: auto; overscroll-behavior-x: contain; }
 .body table { border-collapse: collapse; }
 .body :is(td, th) { min-width: 60px; padding: 5px 9px; border: 1px solid var(--al-border-strong); text-align: start; vertical-align: top; overflow-wrap: break-word; }
 .body th { background: var(--al-surface-1); font-weight: 600; }
 
-[data-kind='status'] { display: inline-block; padding: 0 7px; border-radius: 4px; background: var(--grey); color: var(--grey-ink); font-size: 12px; font-weight: 550; line-height: 19px; }
+[data-kind='status'] { display: inline-block; padding: 0 7px; border-radius: 4px; background: var(--grey); color: var(--grey-ink); font-size: 12px; font-weight: 600; line-height: 20px; }
 [data-kind='status'][data-colour='blue'] { background: var(--blue); color: var(--blue-ink); }
 [data-kind='status'][data-colour='green'] { background: var(--green); color: var(--green-ink); }
 [data-kind='status'][data-colour='yellow'] { background: var(--yellow); color: var(--yellow-ink); }
@@ -104,21 +126,37 @@ img { max-width: 100%; height: auto; vertical-align: middle; border-radius: 3px;
 .body [data-kind='date'] { padding: 1px 5px; border-radius: 4px; background: var(--grey); color: var(--grey-ink); font-variant-numeric: tabular-nums; }
 .body [data-kind='file'] { padding: 3px 8px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); font-size: var(--al-text-s); }
 
-.body [role='link'] { color: var(--al-accent); text-decoration: underline; cursor: pointer; }
+.body [role='link'] { color: var(--al-accent); text-decoration: underline; }
 .body [data-panel] [role='link'] { color: inherit; }
 /* Where a link goes, when its text says otherwise. */
 .body [role='link'][data-goes]::after { content: ' (goes to ' attr(data-goes) ')'; display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: var(--al-radius-s); background: #fff1d6; color: #5c3a00; font: 500 12px/1.5 var(--al-font-ui); overflow-wrap: anywhere; }
 :is(summary, .wide, .body [role='link']):focus-visible { outline: 2px solid var(--al-focus); outline-offset: 2px; }
+.body summary:focus-visible { outline-offset: -2px; }
+:is(#issue, #about, #talk):focus-visible { outline: 2px solid var(--al-focus); outline-offset: -2px; }
+[data-still]:focus-visible { outline: none; }
 
 /* ---- over the page ---- */
 
 .strip { position: fixed; z-index: 2; left: 0; bottom: 0; max-width: min(100%, 90ch); box-sizing: border-box; padding: 4px 10px; border: 1px solid var(--al-border-strong); border-width: 1px 1px 0 0; border-top-right-radius: var(--al-radius-m); background: var(--al-bg-menu); color: var(--al-fg-muted); font-size: var(--al-text-s); overflow-wrap: anywhere; max-height: 40vh; overflow: hidden; pointer-events: none; }
 .strip:empty { display: none; }
 #goes span { margin-left: 10px; color: var(--al-fg-subtle); white-space: nowrap; }
-#news { position: sticky; bottom: 12px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: fit-content; max-width: calc(100% - 24px); box-sizing: border-box; margin: 0 auto; padding: 8px 10px 8px 14px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); box-shadow: 0 8px 24px var(--al-shadow); font-size: var(--al-text-s); }
+#news { position: fixed; right: 0; bottom: 12px; left: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: fit-content; max-width: calc(100% - 24px); box-sizing: border-box; margin: 0 auto; padding: 8px 10px 8px 14px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); box-shadow: 0 8px 24px var(--al-shadow); font-size: var(--al-text-s); }
 #news:empty { display: none; }
 
-@media (max-width: 520px) {
-  #issue { padding: 16px 12px 32px 38px; }
+/* ---- the room there is ---- */
+
+@container page (max-width: 520px) {
+  #issue { padding: 16px 12px 40px 38px; }
   #told { padding: 0 12px; }
+}
+@container page (min-width: 700px) {
+  /* Nothing said and nothing new: the issue has all of it. Lines of words stay as long as they can be read. */
+  #issue:not(:has(> #talk:not([hidden]))) > #about { max-width: none; }
+  #issue:not(:has(> #talk:not([hidden]))) :is(#title, .body > :is(p, ul, ol, blockquote, h3, h4, h5, h6)) { max-width: 760px; }
+  /* Each scrolls by itself. */
+  #issue:has(> #talk:not([hidden])) { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.2fr) minmax(320px, 1fr); overflow: clip; padding: 0; }
+  #issue:has(> #talk:not([hidden])) > :is(#about, #talk) { max-width: none; margin: 0; overflow: auto; }
+  #issue:has(> #talk:not([hidden])) > #about { padding: 22px 28px 48px 40px; }
+  /* Room for the numbers of its notes, too. */
+  #issue:has(> #talk:not([hidden])) > #talk { padding: 20px 20px 40px 28px; border-left: 1px solid var(--al-border); }
 }

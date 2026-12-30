@@ -47,7 +47,7 @@ const KINDS = { 'To do': 'new', 'In progress': 'indeterminate', 'In review': 'in
  * @param {number} now @param {number} n its number, `HARB-<n>`
  * @param {Record<string, any>} [o]
  */
-export function issue(now, n, { summary = `Issue ${n}`, project = HARBOR, status = 'To do', priority = 'Medium', type = 'Task', assignee = SAM, reporter = LENA, creator = reporter, created = 20 * 1440, updated, description = null, comments = [], changes = [], attachment = [], watched = false } = /** @type {any} */ ({})) {
+export function issue(now, n, { summary = `Issue ${n}`, project = HARBOR, status = 'To do', priority = 'Medium', type = 'Task', assignee = SAM, reporter = LENA, creator = reporter, created = 20 * 1440, updated, description = null, comments = [], changes = [], attachment = [], duedate = null, labels = [], watched = false } = /** @type {any} */ ({})) {
   const made = stamp(now - created * MINUTE)
   const last = [made, ...comments.map((c) => c.updated), ...changes.map((c) => c.created)].sort((a, b) => Date.parse(a.replace('+0100', '+01:00')) - Date.parse(b.replace('+0100', '+01:00'))).at(-1)
   return {
@@ -67,6 +67,8 @@ export function issue(now, n, { summary = `Issue ${n}`, project = HARBOR, status
       assignee,
       description: typeof description === 'string' ? doc(p(description)) : description,
       attachment,
+      duedate,
+      labels,
     },
     comments,
     changes,

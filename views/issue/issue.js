@@ -1,9 +1,11 @@
-// One issue: its facts, its description, its files and its comments, the oldest first. The backend (issues.js) says what there is; the page
+// One issue: its facts, its description and its files, and beside them its comments, the oldest first, with what is new in a box at the end. The backend (issues.js) says what there is; the page
 // draws a text once and keeps it, so that the scroll place and the person's notes stay when something new comes.
 
 import { takeTextNotes, view } from '/sdk/1/view.js'
 import { draw, fill, place } from './draw.js'
 import { link } from './links.js'
+import { begin, opened, settle } from './place.js'
+import { due, initials, isUrgent, newSince, placesOf, when } from './words.js'
 
 const $ = (id) => document.getElementById(id)
 const el = (tag, className = '', text = '') => Object.assign(document.createElement(tag), { className, textContent: text })
@@ -21,7 +23,7 @@ const send = (message) => view.post(message).catch(() => {})
 
 /** The texts, by `description` or a comment's id: { body, says, version }. */
 const texts = new Map()
-/** The comments' boxes, by id. */
+/** The comments, by id: { box, head, body }. */
 const boxes = new Map()
 /** Where a picture goes, by attachment, and those that came. */
 const places = new Map()
@@ -31,6 +33,10 @@ let first = true
 let reading = false
 let again = false
 let order = []
+/** The comments that stood open. */
+let open = new Set()
+/** Pictures are on their way. */
+let coming = false
 
 // ---- what the backend says -------------------------------------------------------------------------------------------------
 
@@ -43,19 +49,25 @@ function show(head) {
   version = head.version
   $('title').textContent !== head.title && ($('title').textContent = head.title)
   facts(head)
-  changes(head.changes)
+  coming = head.pictures.busy
   for (const [id, p] of Object.entries(head.got)) picture(id, p)
   files(head)
+  changes(head)
   comments(head)
+  settle()
+  if (!first && !coming) opened()
   void read()
 }
 
 /** Not to be shown any more, or not there yet. */
 function clear() {
-  for (const id of ['title', 'facts', 'changes', 'description', 'files', 'comments', 'news']) $(id).replaceChildren()
+  for (const id of ['kind', 'title', 'line', 'facts', 'description', 'files', 'folded', 'recent', 'changes', 'fresh', 'news']) $(id).replaceChildren()
   for (const map of [texts, boxes, places, got]) map.clear()
   order = []
+  open = new Set()
   first = true
+  $('more').open = $('earlier').open = false
+  begin()
 }
 
 let slow
@@ -77,55 +89,72 @@ $('again').addEventListener('click', () => send({ do: 'again' }))
 
 // ---- around the texts ----------------------------------------------------------------------------------------------------------
 
+/** With a space between, for what is copied or quoted: the page has gaps there. */
+const spaced = (list) => list.flatMap((at, n) => (n ? [' ', at] : [at]))
+const status = (name, colour) => {
+  const at = el('span', '', name)
+  at.dataset.kind = 'status'
+  at.dataset.colour = colour
+  return at
+}
+
 let factsSay = ''
+/** The ones that matter in a line, the others behind "More". */
 function facts(h) {
-  const says = JSON.stringify([h.key, h.type, h.project, h.status, h.colour, h.assignee, h.priority, h.reporter])
-  if (says === factsSay && $('facts').childElementCount) return
+  const over = h.due ? due(h.due, h.colour === 'green') : null
+  const times = [h.created, h.updated].map((t) => (t ? when(t) : ''))
+  const says = JSON.stringify([h.type, h.project, h.status, h.colour, h.assignee, h.priority, h.reporter, over, times, h.labels])
+  if (says === factsSay && $('line').childElementCount) return
   factsSay = says
-  const status = el('span', '', h.status)
-  status.dataset.kind = 'status'
-  status.dataset.colour = h.colour
-  const who = (p, none) => (p ? (p.me ? 'You' : p.name) : none)
-  const rows = [
-    ['Issue', [h.key, h.type && `, ${h.type.toLowerCase()}`, h.project && ` in ${h.project}`].filter(Boolean).join('')],
-    ['Status', h.status && status],
-    ['Assigned to', who(h.assignee, 'Nobody')],
-    ['Priority', h.priority],
-    ['Reported by', who(h.reporter, '')],
-  ]
+  $('kind').textContent = [h.type || 'Issue', h.project && `in ${h.project}`].filter(Boolean).join(' ')
+  const part = (text, name, className = '') => {
+    const at = el('span', className, text)
+    if (name) at.append(' ', el('b', '', name))
+    return at
+  }
+  const who = (p) => (p.me ? 'you' : p.name)
+  const urgent = isUrgent(h.priority)
+  $('line').replaceChildren(
+    ...spaced([
+      h.status && status(h.status, h.colour),
+      urgent && part(`${h.priority} priority`, '', 'alarm'),
+      h.assignee ? part('Assigned to', who(h.assignee)) : part('Assigned to nobody'),
+      h.reporter && part('Reported by', who(h.reporter)),
+      over && (over.over ? part('Overdue, was due', over.text, 'alarm') : part('Due', over.text)),
+    ].filter(Boolean)),
+  )
+  const rows = [['Type', h.type], ['Project', h.project], ['Priority', !urgent && h.priority], ['Created', times[0]], ['Changed', times[1]], ['Labels', h.labels.join(', ')]].filter(([, value]) => value)
+  $('more').hidden = !rows.length
   $('facts').replaceChildren(
-    ...rows.flatMap(([name, value]) => {
-      if (!value) return []
-      const dd = el('dd')
-      dd.append(value)
+    ...rows.map(([name, value]) => {
       const row = el('div')
-      row.append(el('dt', '', name), dd)
-      return [row]
+      row.append(el('dt', '', name), el('dd', '', value))
+      return row
     }),
   )
 }
 
-function when(time) {
-  const at = new Date(time)
-  const now = new Date()
-  const day = at.toDateString() === now.toDateString() ? {} : { day: 'numeric', month: 'short', ...(at.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) }
-  return at.toLocaleString(undefined, { ...day, hour: '2-digit', minute: '2-digit' })
-}
 function timeOf(iso) {
   const time = el('time', '', when(iso))
   time.dateTime = iso
   time.title = new Date(iso).toLocaleString()
   return time
 }
-const newMark = () => el('span', 'new', 'New')
 
+let changesSay = ''
 /** What somebody did beside commenting since the person last looked. */
-function changes(list) {
+function changes({ changes: list, since }) {
+  const title = newSince(since)
+  const says = JSON.stringify([list, title, list.map(({ time }) => time && when(time))])
+  if (says === changesSay && $('changes').childElementCount === list.length) return
+  changesSay = says
+  $('since').textContent = title
   $('changes').hidden = !list.length
   $('changes').replaceChildren(
-    ...list.map(({ text, time }) => {
+    ...list.map(({ by, act, status: to, time }) => {
       const li = el('li')
-      li.append(newMark(), el('span', '', text), ...(time ? [timeOf(time)] : []))
+      const did = to?.from ? [el('span', '', 'moved it from'), status(to.from, 'neutral'), el('span', '', 'to'), status(to.to, to.colour)] : [el('span', '', act)]
+      li.append(...spaced([el('b', '', by), ...did, ...(time ? [timeOf(time)] : [])]))
       return li
     }),
   )
@@ -142,6 +171,7 @@ function picture(id, p) {
   got.set(id, p)
   for (const at of places.get(id) ?? []) if (at.isConnected) fill(at, view.blobUrl(p.ref), p)
   places.delete(id)
+  settle()
 }
 
 let filesSay = ''
@@ -165,7 +195,7 @@ function files({ files: list, more, pictures }) {
     })
     const shown = el('div', 'loose')
     shown.append(...loose)
-    const line = el('div', 'line')
+    const line = el('div')
     line.id = 'pictures'
     $('files').replaceChildren(names, line, ...(loose.length ? [shown] : []))
   }
@@ -178,51 +208,73 @@ function files({ files: list, more, pictures }) {
   line.replaceChildren(...(says2.length ? [el('span', '', says2[0]), ...(says2[1] ? [button(says2[1], () => send({ do: 'pictures' }))] : [])] : []))
 }
 
-function comments({ comments: list, left }) {
+function comments({ comments: list, left, changes }) {
   const total = list.length + left
-  $('count').textContent = total ? plural(total, '1 comment', '# comments') : 'No comments yet'
+  // With nothing said and nothing new the issue has all the room.
+  $('talk').hidden = !total && !changes.length
+  $('count').textContent = total ? String(total) : 'None yet'
   $('left').hidden = !left
   $('left').textContent = left ? `The newest ${list.length} are here. The others are in Jira.` : ''
   const there = new Set(list.map((c) => c.id))
-  for (const [id, box] of boxes) {
+  for (const [id, { box }] of boxes) {
     if (there.has(id)) continue
     box.remove()
     boxes.delete(id)
     texts.delete(id)
   }
   const came = []
-  let before = null
-  for (const c of list.toReversed()) {
-    let box = boxes.get(c.id)
-    if (!box) {
-      box = el('article', 'comment')
-      box.append(el('header'), el('div', 'body'))
-      boxes.set(c.id, box)
+  for (const c of list) {
+    if (!boxes.has(c.id)) {
+      const parts = { box: el('article', 'comment'), face: el('span', 'face'), head: el('header'), body: el('div', 'body') }
+      parts.face.setAttribute('aria-hidden', 'true')
+      const said = el('div')
+      said.append(parts.head, parts.body)
+      parts.box.append(parts.face, said)
+      boxes.set(c.id, parts)
       if (!first && !c.mine) came.push(c)
     }
-    head(box, c)
-    if (box.nextElementSibling !== before || !box.isConnected) $('comments').insertBefore(box, before)
-    before = box
+    head(boxes.get(c.id), c)
   }
+  const { earlier, recent, fresh } = placesOf(list, open)
+  open = new Set([...recent, ...fresh].map((c) => c.id))
+  $('earlier').hidden = !earlier.length
+  $('earlier').firstElementChild.textContent = plural(earlier.length, '1 earlier comment', '# earlier comments')
+  $('new').hidden = !fresh.length && !changes.length
+  stand($('folded'), earlier)
+  stand($('recent'), recent)
+  stand($('fresh'), fresh)
   order = list.map((c) => c.id)
-  if (came.length) news(came[0])
+  if (came.length) news(came.at(-1))
 }
 
-function head(box, c) {
-  const says = JSON.stringify([c.who, c.mine, c.time, c.edited, c.tag, c.isNew])
+/** Those comments in that place, in their order. One that stands there already is not touched. */
+function stand(place, list) {
+  let before = null
+  for (const c of list.toReversed()) {
+    const { box } = boxes.get(c.id)
+    if (box.parentElement !== place || box.nextElementSibling !== before) place.insertBefore(box, before)
+    before = box
+  }
+}
+
+function head({ box, face, head }, c) {
+  const time = c.time ? when(c.time) : ''
+  const says = JSON.stringify([c.who, c.mine, time, c.edited, c.tag, c.isNew])
   if (box.dataset.says === says) return
   box.dataset.says = says
   const who = c.mine ? 'You' : c.who
   box.toggleAttribute('data-new', c.isNew)
-  box.setAttribute('aria-label', `${who}${c.time ? `, ${when(c.time)}` : ''}${c.isNew ? ', new' : ''}`)
+  box.setAttribute('aria-label', `${who}${time ? `, ${time}` : ''}${c.isNew ? ', new' : ''}`)
+  // Drawn by the style sheet, so that they are no text of the issue that a note could be on.
+  face.dataset.initials = initials(c.who)
   const small = [c.edited && 'edited', c.tag].filter(Boolean)
-  box.firstElementChild.replaceChildren(el('h3', '', who), ...(c.time ? [timeOf(c.time)] : []), ...small.map((s) => el('small', '', s)), ...(c.isNew ? [newMark()] : []))
+  head.replaceChildren(el('h3', '', who), ...(c.time ? [timeOf(c.time)] : []), ...small.map((s) => el('small', '', s)))
 }
 
 /** One came while the page is open. Nothing moves by itself. */
 function news(c) {
   const go = button('Show it', () => {
-    boxes.get(c.id)?.scrollIntoView({ block: 'start' })
+    boxes.get(c.id)?.box.scrollIntoView({ block: 'start' })
     $('news').replaceChildren()
   })
   const hide = button('Dismiss', () => $('news').replaceChildren())
@@ -247,17 +299,14 @@ async function read() {
   reading = false
   // Only what is here the person can have seen.
   if (['description', ...order].every((part) => texts.get(part)?.version === version)) void send({ do: 'drawn', version })
-  if (first && order.length) {
-    first = false
-    // To what is new, when it is out of sight.
-    const at = document.querySelector('.comment[data-new]')
-    if (at && scrollY === 0 && at.getBoundingClientRect().top > innerHeight * 0.75) at.scrollIntoView({ block: 'center' })
-  }
   first = false
+  settle()
+  // The pictures may still push what is new away.
+  if (!coming) opened()
 }
 
 function write(part, { tree, cut, version }) {
-  const body = part === 'description' ? $('description') : boxes.get(part)?.lastElementChild
+  const body = part === 'description' ? $('description') : boxes.get(part)?.body
   if (!body) return
   const says = JSON.stringify([tree, cut])
   const was = texts.get(part)
@@ -267,6 +316,7 @@ function write(part, { tree, cut, version }) {
   body.replaceChildren(draw(tree, on))
   if (!tree.length) body.append(el('p', 'aside', part === 'description' ? 'It has no description.' : 'This comment has no text.'))
   if (cut) body.append(el('p', 'aside', 'It is too long to be shown in full. The rest is in Jira.'))
+  settle()
 }
 
 // ---- the start -----------------------------------------------------------------------------------------------------------------

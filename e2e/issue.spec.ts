@@ -5,8 +5,8 @@
 import { cpSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENTLOFT } from '../testkit/agentloft.mjs'
-import { harbor } from '../testkit/jira/harbor.js'
-import { change, comment, doc, issue, LENA, link, MAREK, node, p, text } from '../testkit/jira/issues.js'
+import { day, harbor } from '../testkit/jira/harbor.js'
+import { change, comment, doc, issue, LENA, link, MAREK, node, p, SAM, text } from '../testkit/jira/issues.js'
 import { FILES } from '../testkit/jira/png.js'
 import {
   approveBundled, AxeBuilder, ctrlKeysEverywhere, expect, freshProject, linkAndApprove, probe, said, selectText, signInTrusted, standInLog,
@@ -102,8 +102,13 @@ test('an issue in an overlay: all it says, what is new, its pictures; a note and
   const f = await open(page, RETRIES)
   const issue = view(page)
   await expect(over(page)).toContainText('HARB-212')
-  await expect(issue.locator('#facts dd')).toHaveText(['HARB-212, bug in Harbor shop', 'In progress', 'You', 'High', 'Lena Fischer'])
-  await expect(issue.locator('#changes')).toContainText('Lena Fischer changed the status to In progress')
+  await expect(issue.locator('#kind')).toHaveText('Bug in Harbor shop')
+  await expect(issue.locator('#line > *')).toHaveText(['In progress', 'High priority', 'Assigned to you', 'Reported by Lena Fischer', /^Due .*\d/])
+  await expect(issue.locator('#facts')).toBeHidden()
+  await issue.getByText('More', { exact: true }).click()
+  await expect(issue.locator('#facts dt')).toHaveText(['Type', 'Project', 'Created', 'Changed', 'Labels'])
+  await issue.getByText('More', { exact: true }).click()
+  await expect(issue.locator('#changes li')).toHaveText(/^Lena Fischer moved it from To do to In progress /)
   await expect(issue.locator('.comment h3')).toHaveText(['You', 'Lena Fischer', 'Marek Novak'])
   await expect(issue.locator('.comment[data-new]')).toHaveCount(1)
   await expect(issue.locator('.comment[data-new]')).toContainText('@Sam Wells I can reproduce it')
@@ -112,7 +117,6 @@ test('an issue in an overlay: all it says, what is new, its pictures; a note and
   await expect(issue.locator('.comment').getByRole('img', { name: 'receipts.png' })).toHaveJSProperty('naturalWidth', 420)
   await expect(issue.locator('#files').getByRole('img')).toHaveJSProperty('naturalWidth', 320)
   await expect(issue.getByRole('region', { name: 'Table' })).toBeVisible()
-  await issue.locator('html').evaluate(() => scrollTo(0, 0))
   await shots(page, '1-issue')
   await axe(page, '.ovl')
   await page.emulateMedia({ colorScheme: 'dark' })
@@ -120,8 +124,7 @@ test('an issue in an overlay: all it says, what is new, its pictures; a note and
   await page.emulateMedia({ colorScheme: null })
   await issue.getByText('The log', { exact: true }).click()
   await expect(issue.getByText('10:02:41 POST /pay 200')).toBeVisible()
-  await issue.locator('#said').scrollIntoViewIfNeeded()
-  await issue.locator('html').evaluate(() => scrollTo(0, 1e6))
+  await issue.locator('#talk').evaluate((el) => el.scrollTo(0, 1e6))
   await shots(page, '2-comments')
 
   await selectText(page, f, 'a 30 s timeout')
@@ -156,7 +159,7 @@ test('Mark read closes the overlay, unread comes back; Open in Jira opens the is
   await expect(over(page)).toHaveCount(0)
   await open(page, RETRIES)
   await expect(view(page).locator('.comment[data-new]')).toHaveCount(0)
-  await expect(view(page).locator('#changes')).toBeHidden()
+  await expect(view(page).locator('#new')).toBeHidden()
   await header(page, 'Mark unread').click()
   // It stays open: unread is not done with.
   await expect(header(page, 'Mark read')).toBeVisible()
@@ -189,6 +192,155 @@ test('in a tab: a new comment comes by itself, said and not scrolled to', async 
   await shots(page, '4-news')
   await view(page).getByRole('button', { name: 'Show it' }).click()
   await expect(view(page).getByText('The fix is on the test shop.')).toBeInViewport()
+})
+
+/** As long as real ones are: what is asked first is far above what is new. */
+const LONG = 'Webhooks arrive twice after a timeout'
+const long = (more: Partial<Parameters<typeof issue>[2]> = {}) => {
+  const now = Date.now()
+  const said = (by: typeof LENA, ago: number, words: string) => comment(now, by, ago, words)
+  return issue(now, 230, {
+    summary: LONG, status: 'In progress', priority: 'High', type: 'Bug', created: 26_000, duedate: day(now, -3), labels: ['webhooks'],
+    description: doc(...Array.from({ length: 14 }, (_, n) => p(`Part ${n + 1}. After a timeout the same webhook is delivered a second time, although the first one got through. Customers see two orders.`))),
+    comments: [
+      said(LENA, 25_900, 'Lantern Books wrote again, they refunded 6 orders by hand this week.'),
+      said(MAREK, 25_800, 'Is it only one kind of event, or the others too?'),
+      said(LENA, 25_700, 'All of them, as far as I can see.'),
+      said(MAREK, 21_000, 'Please keep the payload out of the log when you fix it. '.repeat(6)),
+      said(SAM, 20_000, 'I will take it after the release. My guess is that the retry has its own timer. '.repeat(6)),
+      said(MAREK, 19_000, 'Fine for us. They can live with it until January. '.repeat(6)),
+      said(MAREK, 45, 'I can reproduce it with a 30 s timeout. '.repeat(4)),
+      said(LENA, 12, 'Lantern Books asks for a date. Is this week realistic?'),
+    ],
+    changes: [change(now, MAREK, 60, { status: ['To do', 'In progress'] })],
+    ...more,
+  })
+}
+const tops = (page: Page, ...at: string[]) => Promise.all(at.map(async (s) => (await view(page).locator(s).boundingBox())!.y))
+const scrolled = (page: Page, at: string) => view(page).locator(at).evaluate((el) => el.scrollTop)
+async function note(page: Page, f: Frame, words: string, says: string) {
+  await selectText(page, f, words)
+  await page.getByRole('group', { name: 'Selected text' }).getByRole('button', { name: /^Add note/ }).click()
+  await page.getByRole('group', { name: 'New note' }).getByRole('textbox').fill(says)
+  await page.keyboard.press('Enter')
+}
+
+test('side by side: the issue at its top and what is new in sight; the older comments are folded; each column scrolls and has its notes', async ({ context, page }) => {
+  await start(context, page, shop([long()]))
+  const f = await open(page, LONG)
+  const v = view(page)
+  await expect(v.locator('#since')).toHaveText('New')
+  await expect(v.locator('#earlier > summary')).toHaveText('4 earlier comments')
+  await expect(v.locator('#recent .comment h3')).toHaveText(['You', 'Marek Novak'])
+  await expect(v.locator('#new .comment h3')).toHaveText(['Marek Novak', 'Lena Fischer'])
+  await expect(v.locator('#new .face').first()).toHaveAttribute('data-initials', 'MN')
+  await expect(v.locator('#line .alarm').last()).toHaveText(/^Overdue, was due /)
+  await expect(v.locator('#title')).toBeInViewport({ ratio: 1 })
+  await expect(v.locator('#new')).toBeInViewport({ ratio: 1 })
+  expect(await scrolled(page, '#about')).toBe(0)
+  const [about, talk] = await Promise.all(['#about', '#talk'].map((s) => v.locator(s).boundingBox()))
+  expect(about!.x + about!.width).toBeLessThanOrEqual(talk!.x + 1)
+  await shots(page, '9-side')
+  await axe(page, '.ovl')
+
+  // What a press acts on has the hand, and nothing else.
+  const cursor = (at: string) => v.locator(at).first().evaluate((el) => getComputedStyle(el).cursor)
+  expect(await Promise.all(['#more > summary', '#earlier > summary'].map(cursor))).toEqual(['pointer', 'pointer'])
+  expect(await Promise.all(['#title', '#new', '.comment', '#line > *'].map(cursor))).not.toContain('pointer')
+
+  await v.locator('#about').evaluate((el) => el.scrollTo(0, 200))
+  const kept = await scrolled(page, '#talk')
+  expect(kept).toBeGreaterThan(0)
+  expect(await scrolled(page, '#about')).toBe(200)
+  await v.locator('#earlier > summary').click()
+  await expect(v.getByText('All of them, as far as I can see.')).toBeVisible()
+  await v.locator('#earlier > summary').click()
+
+  // On the left first: its number comes first, whatever its height.
+  await note(page, f, 'Part 5. After a timeout', 'Which one?')
+  // The open notes took some of the width, which made the comments longer.
+  await v.locator('#talk').evaluate((el) => el.scrollTo(0, 1e6))
+  await note(page, f, 'Is this week realistic?', 'Say Friday')
+  await expect(v.locator('.al-note-numbers button')).toHaveText(['1', '2'])
+  await expect(v.locator('.al-note-numbers button')).toHaveCount(2)
+  await shots(page, '10-notes')
+  await expect(async () => {
+    const [one, two] = await Promise.all([0, 1].map((i) => v.locator('.al-note-numbers button').nth(i).boundingBox()))
+    const [left, right, said] = await Promise.all(['#about', '#talk', '#fresh .comment:last-child .body'].map((s) => v.locator(s).boundingBox()))
+    expect(one!.x).toBeGreaterThanOrEqual(left!.x)
+    expect(one!.x + one!.width).toBeLessThanOrEqual(left!.x + 40)
+    expect(two!.x).toBeGreaterThanOrEqual(right!.x)
+    expect(two!.x + two!.width).toBeLessThanOrEqual(right!.x + 29)
+    expect(Math.abs(two!.y - said!.y)).toBeLessThan(12)
+  }).toPass()
+  // And they are in sight: a press there is a press on them.
+  const pressed = v.locator('.al-note-numbers button').evaluateAll((all) => all.map((b) => {
+    const { x, y, width, height } = b.getBoundingClientRect()
+    return document.elementFromPoint(x + width / 2, y + height / 2) === b
+  }))
+  expect(await pressed).toEqual([true, true])
+  // With its column.
+  const before = (await v.locator('.al-note-numbers button').nth(1).boundingBox())!.y
+  const by = await v.locator('#talk').evaluate((el) => {
+    const was = el.scrollTop
+    el.scrollTo(0, was - 40)
+    return was - el.scrollTop
+  })
+  await expect.poll(async () => Math.round((await v.locator('.al-note-numbers button').nth(1).boundingBox())!.y - before)).toBe(Math.round(by))
+})
+
+test('no room for both: the issue, its files, then the comments, from the top; back and forth what is read stays in sight', async ({ context, page }) => {
+  await start(context, page, shop([long({ attachment: harbor(Date.now()).issues[0]!.fields.attachment })]))
+  await page.setViewportSize({ width: 680, height: 800 })
+  await open(page, LONG)
+  const v = view(page)
+  await expect(v.locator('#new')).toBeAttached()
+  await shots(page, '11-narrow')
+  const y = await tops(page, '#title', '#line', '#description', '#files', '#recent', '#new')
+  expect(y).toEqual(y.toSorted((a, b) => a - b))
+  expect(await scrolled(page, '#issue')).toBe(0)
+  await v.locator('#issue').evaluate((el) => el.scrollTo(0, 1e6))
+  await expect(v.locator('#new')).toBeInViewport()
+  await shots(page, '12-narrow-end')
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect.poll(() => v.locator('#issue').evaluate((el) => getComputedStyle(el).display)).toBe('grid')
+  await expect(v.locator('#new')).toBeInViewport()
+  await v.locator('#talk').evaluate((el) => el.scrollTo(0, 1e6))
+  await page.setViewportSize({ width: 680, height: 800 })
+  await expect.poll(() => v.locator('#issue').evaluate((el) => getComputedStyle(el).display)).toBe('block')
+  await expect(v.locator('#new')).toBeInViewport()
+})
+
+test('marked read: no box, and nothing folds away; what comes later is new since then; without comments the issue has the width', async ({ context, page }) => {
+  const talked = long()
+  await start(context, page, shop([talked]))
+  await open(page, LONG, 'tab')
+  const v = view(page)
+  await expect(v.locator('#new')).toBeVisible()
+  await header(page, 'Mark read').click()
+  await expect(v.locator('#new')).toBeHidden()
+  await expect(v.locator('#earlier > summary')).toHaveText('4 earlier comments')
+  await expect(v.locator('#recent .comment')).toHaveCount(4)
+  await shots(page, '13-nothing-new')
+  const made = comment(Date.now() + 1_000, LENA, 0, 'It is on the test shop.')
+  talked.comments.push(made)
+  talked.fields.updated = made.created
+  j.jira(shop([talked]))
+  await client.call('plugin.settings.set', { plugin: JIRA, key: 'minutes', value: 55 + (n % 5) })
+  await expect(v.locator('#since')).toHaveText(/^New since (today|yesterday), /, { timeout: 20_000 })
+  await expect(v.locator('#new .comment h3')).toHaveText(['Lena Fischer'])
+  await expect(v.locator('#recent .comment')).toHaveCount(4)
+  await shots(page, '14-since')
+
+  await topTab(page, 'Test inbox').click()
+  const lamp = 'The lamp’s page is slow on a phone'
+  await open(page, lamp, 'tab')
+  await expect(v.locator('#changes li')).toContainText('Lena Fischer created it and assigned it to you')
+  await header(page, 'Mark read').click()
+  await expect(v.locator('#talk')).toBeHidden()
+  const [about, all] = await Promise.all(['#about', 'html'].map((at) => v.locator(at).boundingBox()))
+  expect(about!.width).toBeGreaterThan(all!.width - 80)
+  await shots(page, '15-no-comments')
 })
 
 /** Written to do harm, and too wide. */
@@ -226,7 +378,7 @@ test('written to do harm: it is only text; links say where they go; nothing is a
   expect(await wide.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
   await shots(page, '5-hostile')
   await page.setViewportSize({ width: 390, height: 780 })
-  expect(await v.locator('html').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+  for (const at of ['html', '#issue']) expect(await v.locator(at).evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
   await shots(page, '6-phone')
   await axe(page, '.ovl')
   expect([alerts, web]).toEqual([[], []])

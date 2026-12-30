@@ -50,7 +50,6 @@ test('in Inbox: not set up, the rows, an issue opened, read and unread, a new co
     await expect(over(page)).toBeVisible()
     await expect(view(page).locator('#title')).toHaveText(RETRIES)
     await expect(view(page).locator('.comment').getByRole('img', { name: 'receipts.png' })).toHaveJSProperty('naturalWidth', 420)
-    await view(page).locator('html').evaluate(() => scrollTo(0, 0))
     await shots(page, '3-open')
     // Opening it does not mark it read; the button does, and the row follows.
     await page.getByRole('button', { name: 'Mark read', exact: true }).click()

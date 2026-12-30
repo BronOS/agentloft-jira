@@ -16,7 +16,7 @@ const isTime = (v) => Number.isSafeInteger(v) && v >= 0 && v < 8.64e15
 
 export class Marks {
   since = Infinity
-  /** By issue: { at, unread? }, as the storage has them. */
+  /** By issue: { at, unread?, when? }, as the storage has them. `at`: the news it is about; `when`: when it was marked read. */
   #kept = new Map()
   /** Those on their way there, in order: a map for each call. */
   #coming = []
@@ -36,7 +36,7 @@ export class Marks {
       const kept = (await this.#o.store.get(KEY))?.value
       const mine = kept?.owner === owner && isTime(kept.since) && typeof kept.by === 'object' && kept.by !== null
       this.#owner = owner
-      this.#kept = new Map(mine ? Object.entries(kept.by).flatMap(([id, m]) => (Array.isArray(m) && isTime(m[0]) ? [[id, { at: m[0], ...(m[1] ? { unread: true } : {}) }]] : [])) : [])
+      this.#kept = new Map(mine ? Object.entries(kept.by).flatMap(([id, m]) => (Array.isArray(m) && isTime(m[0]) ? [[id, { at: m[0], ...(m[1] ? { unread: true } : {}), ...(isTime(m[2]) ? { when: m[2] } : {}) }]] : [])) : [])
       this.since = mine ? kept.since : this.#o.time.now() - FIRST_MS
       if (!mine) await this.#write([])
     })
@@ -58,7 +58,7 @@ export class Marks {
 
   /**
    * Marks some, here at once. When they cannot be kept it rejects, and they are gone here too.
-   * @param {Map<string, { at: number, unread?: true }>} marks by issue
+   * @param {Map<string, { at: number, unread?: true, when?: number }>} marks by issue
    */
   put(marks) {
     this.#coming.push(marks)
@@ -74,7 +74,7 @@ export class Marks {
   }
 
   async #write(all) {
-    await this.#o.store.set(KEY, { owner: this.#owner, since: this.since, by: Object.fromEntries(all.map(([id, m]) => [id, m.unread ? [m.at, 1] : [m.at]])) })
+    await this.#o.store.set(KEY, { owner: this.#owner, since: this.since, by: Object.fromEntries(all.map(([id, m]) => [id, m.unread ? [m.at, 1] : m.when ? [m.at, 0, m.when] : [m.at]])) })
     this.#kept = new Map(all)
   }
 

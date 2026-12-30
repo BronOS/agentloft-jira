@@ -12,7 +12,7 @@ const SITE = `https://${HOST}`
 const CLOUD = '1f2e3d4c-aaaa-4bbb-8ccc-0123456789ab'
 const GATE = `https://api.atlassian.com/ex/jira/${CLOUD}`
 const auth = basic('sam@harbor.example', 'SECRET')
-const FIELDS = 'summary%2Cstatus%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated%2Ccreator%2Creporter%2Cassignee%2Cdescription%2Ccomment%2Cattachment'
+const FIELDS = 'summary%2Cstatus%2Cpriority%2Cissuetype%2Cproject%2Ccreated%2Cupdated%2Ccreator%2Creporter%2Cassignee%2Cdescription%2Ccomment%2Cattachment%2Cduedate%2Clabels'
 let asked, answer
 beforeEach(() => {
   asked = []

@@ -54,6 +54,25 @@ test('marked read: the button turns, nothing is marked new, and Jira is asked no
   assert.equal(w.labels.get(page.placement).read, false)
 })
 
+test('since when it is new: the time it was marked read, also after a stop; not after Mark unread, nor before the first mark', async () => {
+  const { w, page } = await open({ comments: [c(MAREK, 30, 'Hello')] })
+  assert.deepEqual([page.head().comments[0].isNew, page.head().since], [true, null])
+  await w.pass(5 * MINUTE)
+  const read = new Date(w.clock.now()).toISOString()
+  assert.equal(await page.mark(), true)
+  await w.pass(5 * MINUTE)
+  const made = comment(w.clock.now(), MAREK, 0, 'And this')
+  w.jira.issues[0].comments.push(made)
+  w.jira.issues[0].fields.updated = made.created
+  await w.pass(5 * MINUTE)
+  assert.deepEqual([page.head().comments.map((x) => x.isNew), page.head().since], [[false, true], read])
+  const next = await w.again().begin()
+  assert.equal(new Date(next.source.item('10001').last).toISOString(), read)
+  await page.mark()
+  await page.mark()
+  assert.deepEqual([page.head().comments.map((x) => x.isNew), page.head().since], [[false, true], null])
+})
+
 test('a new comment while it is open: it is read again, and the page hears of it', async () => {
   const { w, page } = await open()
   const made = comment(w.clock.now(), MAREK, -1, 'And this')

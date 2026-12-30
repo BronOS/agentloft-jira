@@ -28,7 +28,7 @@ test('screenshot.png', async ({ context, page }) => {
     await row(page, 'Checkout retries').click({ timeout: 30_000 })
     const issue = view(page)
     await expect(issue.locator('.comment').getByRole('img', { name: 'receipts.png' })).toHaveJSProperty('naturalWidth', 420)
-    await issue.locator('html').evaluate(() => scrollTo(0, 0))
+    await issue.locator('#about').evaluate((el) => el.scrollTo(0, 0))
     const frame = (await (await issue.locator('html').elementHandle())!.ownerFrame())!
     await selectText(page, frame, 'Wait 30 seconds before you type the code')
     await page.getByRole('group', { name: 'Selected text' }).getByRole('button', { name: /^Add note/ }).click()
@@ -36,7 +36,7 @@ test('screenshot.png', async ({ context, page }) => {
     await note.fill('That is our own timeout. Find where the second request starts and send one key with both.')
     await page.keyboard.press('Enter')
     await expect(issue.locator('.al-note-numbers button')).toHaveText(['1'])
-    await issue.locator('html').evaluate(() => scrollTo(0, 0))
+    await issue.locator('#about').evaluate((el) => el.scrollTo(0, 0))
     await page.mouse.move(640, 2)
     await expect(inbox(page).locator('html')).toHaveAttribute('data-scheme', 'light')
     await page.screenshot({ path: join(PLUGIN, 'screenshot.png') })
