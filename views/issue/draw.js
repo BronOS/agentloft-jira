@@ -17,6 +17,9 @@ const count = (v, max) => (Number.isInteger(v) && v > 0 && v <= max ? v : undefi
  * @returns {DocumentFragment}
  */
 export function draw(nodes, on, doc = document) {
+  // Its headings start below the page's own and leave no level out, whichever the writer took for their size.
+  const levels = [...levelsOf(nodes)].sort()
+  const tagOf = (t) => (levels.includes(t) ? `h${3 + levels.indexOf(t)}` : t)
   const into = (parent, list, depth) => {
     for (const n of Array.isArray(list) ? list : []) {
       if (typeof n === 'string') parent.append(n)
@@ -27,7 +30,7 @@ export function draw(nodes, on, doc = document) {
   }
   const one = (n, depth) => {
     const a = n.a ?? {}
-    const el = doc.createElement(n.t)
+    const el = doc.createElement(tagOf(n.t))
     if (KINDS.has(a.kind)) el.dataset.kind = a.kind
     if (a.kind === 'status') el.dataset.colour = COLOURS.has(a.colour) ? a.colour : 'neutral'
     if (a.kind === 'panel' && Object.hasOwn(PANELS, a.panel)) {
@@ -68,6 +71,16 @@ export function draw(nodes, on, doc = document) {
     return wide
   }
   return into(doc.createDocumentFragment(), nodes, 0)
+}
+
+function levelsOf(nodes, found = new Set(), depth = 0) {
+  if (depth < MOST_DEEP) {
+    for (const n of Array.isArray(nodes) ? nodes : []) {
+      if (/^h[3-6]$/.test(n?.t)) found.add(n.t)
+      if (n?.c) levelsOf(n.c, found, depth + 1)
+    }
+  }
+  return found
 }
 
 /** Where a picture is, or would be: its name in a box. */

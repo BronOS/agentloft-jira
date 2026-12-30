@@ -30,7 +30,7 @@ export default definePlugin({
       time,
       changed: (what: { settings: boolean }) => {
         source.accountChanged(what)
-        if (!what.settings) return
+        if (!what.settings) return issues.problemChanged()
         issues.accountChanged()
         void nameless()
       },

@@ -1,6 +1,8 @@
 /* One issue, as in docs/ux/screens/inbox.html of agentloft (an opened item). What people wrote is all inside .body and has no class of its
    own, so nothing of it can look like the page's parts around it. */
-html { height: 100%; }
+html { height: 100%; color-scheme: light; }
+/* agentloft names the scheme here and leaves the browser's own as it is (0.10.1). */
+html[data-scheme='dark'] { color-scheme: dark; }
 body { margin: 0; min-height: 100%; background: var(--al-bg); color: var(--al-fg); font: 14px/1.55 var(--al-font-ui); overflow-wrap: break-word;
   --grey: light-dark(#e9e9ec, #3a3a40); --grey-ink: light-dark(#44474f, #d5d6dc);
   --blue: light-dark(#dfeafd, #1f3557); --blue-ink: light-dark(#0b4aa2, #a9caff);

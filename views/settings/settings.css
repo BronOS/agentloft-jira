@@ -63,3 +63,6 @@ li a {
   font-size: var(--al-text-s);
   line-height: 1.5;
 }
+#test[aria-disabled='true'] {
+  opacity: 0.55;
+}

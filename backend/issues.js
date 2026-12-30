@@ -99,6 +99,8 @@ export class Issues {
   pagesAre(list) {
     const there = new Set(list.map((p) => p.instance))
     for (const key of this.#pages.keys()) if (!there.has(key)) this.#pages.delete(key)
+    // One from before a stop: agentloft does not tell a page of a backend that was away for a moment only, as when the address is saved.
+    for (const page of list) if (!this.#pages.has(page.instance)) page.post({ hello: true }).catch(() => {})
     this.#sweep()
   }
 
@@ -163,10 +165,16 @@ export class Issues {
         e.over.abort()
         Object.assign(e, { whole: null, doc: null, trouble: null, over: new AbortController(), shown: { ...NONE } })
         e.got.clear()
-      } else if (!not && (!e.doc || e.trouble) && this.#pagesOf(e).length) void this.#load(e)
+      } else if (!not && e.loading) e.anew = true
+      else if (!not && (!e.doc || e.trouble) && this.#pagesOf(e).length) void this.#load(e)
       this.#label(e)
       this.#tell(e)
     }
+  }
+
+  /** Jira takes the token no more, or again. */
+  problemChanged() {
+    for (const e of this.#open.values()) if (!e.loading) this.#tell(e)
   }
 
   // Inside
@@ -230,6 +238,9 @@ export class Issues {
       e.trouble = err?.kind === 'notFound' ? GONE : wordsFor(whyOf(err) ?? 'odd')
     } finally {
       e.loading = null
+      // The token it was asked with is another by now.
+      if (e.anew && !signal.aborted) void this.#load(e)
+      e.anew = false
       this.#label(e)
       this.#tell(e)
       if (!signal.aborted && e.doc) void this.pictures(e.id)
@@ -266,7 +277,10 @@ export class Issues {
   #head(e) {
     const not = this.#notIn(e)
     if (not) return { state: not.why === 'waiting' && !not.title ? 'loading' : 'none', notice: not.title ? { title: not.title, text: not.text, again: false } : null }
-    const notice = e.trouble ?? e.unmarked ?? null
+    const { state, problem } = this.#o.account.status()
+    // What was read stays, but nothing new comes: said on the issue too.
+    const out = state === 'failed' && problem?.state === 'signedOut' ? wordsFor(problem.why) : null
+    const notice = e.trouble ?? e.unmarked ?? out
     if (!e.doc) return { state: e.loading || !e.trouble ? 'loading' : 'none', notice }
     const { description: _, comments, ...doc } = e.doc
     return {

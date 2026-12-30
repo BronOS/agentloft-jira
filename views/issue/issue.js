@@ -273,12 +273,17 @@ function write(part, { tree, cut, version }) {
 view.onMessage((message) => {
   if (message?.head) show(message.head)
   if (message?.picture) picture(message.picture.id, message.picture)
+  if (message?.hello) void hello()
 })
+let greeting = false
 const hello = async () => {
+  if (greeting) return
+  greeting = true
   const head = await view.request({ do: 'hello', issue, account }).catch(() => null)
+  greeting = false
   if (head) show(head)
 }
-view.onReconnect(hello)
+view.onReconnect(() => void hello())
 tell({ state: 'loading', notice: null })
 takeTextNotes($('issue'))
 await hello()

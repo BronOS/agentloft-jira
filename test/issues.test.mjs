@@ -124,6 +124,38 @@ test('the token runs out while one is open: it stays, with where to go; a new to
   assert.equal(page.head().notice, null)
 })
 
+test('a wrong token is saved while one is open: said at once, on what stays', async () => {
+  const { w, page } = await open()
+  await w.set({}, 'WRONG')
+  await w.pass(1_000)
+  assert.deepEqual([page.head().state, page.head().comments.length], ['ready', 2])
+  assert.match(page.head().notice?.title ?? '', /does not accept/)
+})
+
+test('the right token is saved while the wrong one is being tried: the issue comes', async () => {
+  const { w, page } = await open()
+  await w.set({}, null)
+  const right = w.jira.classic
+  let go
+  const held = new Promise((resolve) => (go = resolve))
+  w.before = async ({ name }) => {
+    if (name === 'myself') await held
+  }
+  await w.set({}, 'WRONG')
+  await w.set({}, right)
+  w.before = async () => {}
+  go()
+  await w.pass(1_000)
+  assert.deepEqual([page.head().state, page.head().notice], ['ready', null])
+})
+
+test('a page from before a stop is asked to say which issue it shows', async () => {
+  const w = await world().begin()
+  const told = []
+  w.issues.pagesAre([{ instance: 'old', placement: 9, post: async (m) => void told.push(m) }])
+  assert.deepEqual(told, [{ hello: true }])
+})
+
 test('a picture is known by its bytes, and one that is huge to draw is none', () => {
   assert.deepEqual(pictureOf(png(4, 5)), { type: 'image/png', width: 4, height: 5 })
   for (const no of [Buffer.from('<svg/>              '), new Uint8Array(3), png(0, 5), png(50_000, 2), png(11_000, 11_000)]) assert.equal(pictureOf(new Uint8Array(no)), null)

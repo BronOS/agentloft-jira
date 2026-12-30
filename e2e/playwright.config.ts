@@ -13,8 +13,7 @@ export default defineConfig({
   use: { trace: 'retain-on-failure' },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-    // No pictures in WebKit's trace on a Mac: filming the window leaves surfaces behind in WindowServer until it aborts and the login
-    // session ends. The page's snapshots stay.
-    { name: 'webkit', use: { ...devices['Desktop Safari'], trace: { mode: 'retain-on-failure', screenshots: process.platform !== 'darwin' } } },
+    // No trace in WebKit: filming the window leaves surfaces behind in a Mac's WindowServer until it aborts and the login session ends.
+    { name: 'webkit', use: { ...devices['Desktop Safari'], trace: 'off' } },
   ],
 })

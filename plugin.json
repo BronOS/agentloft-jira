@@ -9,7 +9,7 @@
   "main": "backend/main.ts",
   "description": "Gives Inbox the issues that have news for you and shows an issue when you open it. It changes nothing in Jira.",
   "author": "BronOS",
-  "icon": "bolt",
+  "icon": "check",
   "capabilities": {
     "net": ["$setting:site", "api.atlassian.com", "api.media.atlassian.com"],
     "protocol": ["links.open"]

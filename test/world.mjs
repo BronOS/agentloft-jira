@@ -111,6 +111,7 @@ export function world({ jira = new Jira(), values = {}, token, store = new Store
     changed: (what) => {
       w.source.accountChanged(what)
       if (what.settings) w.issues.accountChanged()
+      else w.issues.problemChanged()
     },
   })
   w.issues = new Issues({
