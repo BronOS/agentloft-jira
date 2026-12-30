@@ -258,8 +258,9 @@ test('side by side: the issue at its top and what is new in sight; the older com
 
   // On the left first: its number comes first, whatever its height.
   await note(page, f, 'Part 5. After a timeout', 'Which one?')
-  // The open notes took some of the width, which made the comments longer.
-  await v.locator('#talk').evaluate((el) => el.scrollTo(0, 1e6))
+  // The open notes take some of the width, which makes the comments longer: what is new stays in sight.
+  await expect(notes(page)).toBeVisible()
+  await expect(v.locator('#new')).toBeInViewport({ ratio: 1 })
   await note(page, f, 'Is this week realistic?', 'Say Friday')
   await expect(v.locator('.al-note-numbers button')).toHaveText(['1', '2'])
   await expect(v.locator('.al-note-numbers button')).toHaveCount(2)

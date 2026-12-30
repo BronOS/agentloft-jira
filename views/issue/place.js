@@ -8,6 +8,8 @@ const COLUMNS = [$('about'), $('talk')]
 const [, talk] = COLUMNS
 
 let wide = false
+/** `focus` below gave the keys to what scrolls. */
+let keys = false
 /** Until the person moves something, the page may put what is new in sight. */
 let opening = true
 /** What was at the top of a column when the person last moved it: { el, top }. The last one moved is the last in the map. */
@@ -59,14 +61,19 @@ function back(scroller, place) {
   if (place?.el.isConnected) scroll(scroller, scroller.scrollTop + topOf(place.el) - topOf(scroller) - place.top)
 }
 
+let width = 0
 function layout() {
   const now = getComputedStyle(page).display === 'grid'
-  if (now !== wide) {
+  const flips = now !== wide
+  if (flips) {
     wide = now
     // What scrolls can be reached by the keys, and only that.
-    for (const el of COLUMNS) el.toggleAttribute('tabindex', wide)
-    page.toggleAttribute('tabindex', !wide)
+    for (const el of [page, ...COLUMNS]) el.removeAttribute('tabindex')
     for (const el of wide ? COLUMNS : [page]) el.tabIndex = 0
+  }
+  // With another width the lines above are more or fewer.
+  if (flips || page.clientWidth !== width) {
+    width = page.clientWidth
     if (wide) {
       for (const [column, place] of at) back(column, place)
       if (!at.has(talk)) show()
@@ -74,14 +81,13 @@ function layout() {
     // What is selected is what the person is at.
     const s = getSelection()
     const el = s.isCollapsed ? null : s.getRangeAt(0).startContainer.parentElement
-    if (el && page.contains(el)) el.scrollIntoView({ block: 'center' })
-    if (keys) focus()
+    if (el && page.contains(el)) el.scrollIntoView({ block: flips ? 'center' : 'nearest' })
+    if (flips && keys) focus()
   }
   numbers()
 }
 
 /** The keys are in the page and on nothing in it: they scroll the issue, as they do in a page that scrolls as a whole. */
-let keys = false
 function focus() {
   if (!document.hasFocus() || (document.activeElement !== document.body && !keys)) return
   const el = wide ? COLUMNS[0] : page
