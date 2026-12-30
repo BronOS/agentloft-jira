@@ -7,7 +7,7 @@ import type { ActionTarget, BlobRef, Ctx, ErrorCode, From, Json, PlacementId, Pr
 import { Account } from './account.js'
 import { cut } from './clean.js'
 import { isId } from './http.js'
-import { Issues } from './issues.js'
+import { isKey, Issues, keyOf } from './issues.js'
 import { Time } from './limit.js'
 import { Source } from './source.js'
 import { TOKENS } from './words.js'
@@ -106,13 +106,15 @@ export default definePlugin({
         throw refusal('badParams', 'open takes an item’s id, where (overlay or tab) and an agent or null')
       }
       const item = isId(id) ? source.item(id) : undefined
-      if (!item) throw refusal('notFound', 'It is no longer in the list.')
+      const key = keyOf(account.owner, id)
+      if (!item || !key) throw refusal('notFound', 'It is no longer in the list.')
       const options = {
         view: ISSUE,
         host: where as ViewHost,
-        key: id,
+        // With the account in it: another Jira's issue of the same number is another view.
+        key,
         title: cut(`${item.key} ${item.title}`.trim(), 80),
-        params: { issue: id, account: account.owner ?? null },
+        params: { issue: key },
         focus: 'take' as const,
         project: from.project,
       }
@@ -124,7 +126,7 @@ export default definePlugin({
           return plainly()
         })
         : plainly())
-      issues.open(id)
+      issues.open(key)
       // One that was there may have lost it, or have another summary by now.
       view.setTitle(options.title).catch(() => {})
       return null
@@ -139,12 +141,12 @@ export default definePlugin({
     ctx.views.onMessage(ISSUE, (message: Json, page: ViewInstance): Json => {
       owners(page.from)
       const m = (message ?? {}) as Record<string, unknown>
-      if (!isId(m.issue)) return null
-      const id = m.issue as string
-      if (m.do === 'hello') return issues.hello(page, id, m.account) as Json
-      if (m.do === 'body') return issues.body(id, m.part) as Json
-      if (m.do === 'again') issues.again(id)
-      else if (m.do === 'pictures') void issues.pictures(id)
+      if (!isKey(m.issue)) return null
+      const key = m.issue as string
+      if (m.do === 'hello') return issues.hello(page, key) as Json
+      if (m.do === 'body') return issues.body(key, m.part) as Json
+      if (m.do === 'again') issues.again(key)
+      else if (m.do === 'pictures') void issues.pictures(key)
       return null
     })
     ctx.views.onItemText(ISSUE, ({ key, from }) => {

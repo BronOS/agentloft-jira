@@ -55,6 +55,14 @@ test('a link goes only where a browser may go, and says so when its words name a
   for (const no of ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', '//evil.example/x', 'https://a:b@evil.example/', 'vbscript:x', '', null, { a: 1 }, `https://x.example/${'a'.repeat(3_000)}`]) assert.equal(href(no), 'x', String(no))
   assert.equal(href('https://evil.example/', 'harbor.example/pay').a.goes, 'evil.example')
   assert.equal(words(doc(p(link('the docs', 'https://docs.harbor.example/a')))), 'the docs <https://docs.harbor.example/a>')
+  // A name below another one's may be anybody's, as at a host for pages.
+  assert.equal(href('https://sam.pages.example/', 'pages.example').a.goes, 'sam.pages.example')
+  assert.equal(href('https://pages.example/', 'sam.pages.example').a.goes, 'pages.example')
+  assert.equal(href('https://www.harbor.example/a', 'harbor.example/a').a.goes, undefined)
+  const said = (w, h) => words(doc(p(link(w, h))))
+  assert.equal(said('https://harbor.example/guide', 'http://harbor.example/guide'), 'https://harbor.example/guide <http://harbor.example/guide>')
+  assert.equal(said('harbor.example/guide', 'https://www.harbor.example/guide'), 'harbor.example/guide <https://www.harbor.example/guide>')
+  for (const [w, h] of [['https://harbor.example/guide', 'https://harbor.example/guide'], ['https://harbor.example', 'https://harbor.example/'], ['mira@harbor.example', 'mailto:mira@harbor.example']]) assert.equal(said(w, h), w)
   assert.deepEqual(tree(doc(node('blockCard', undefined, { url: 'https://docs.harbor.example/a' }))), [{ t: 'p', c: [{ t: 'a', a: { href: 'https://docs.harbor.example/a' }, c: ['https://docs.harbor.example/a'] }] }])
 })
 

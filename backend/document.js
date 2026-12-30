@@ -49,12 +49,15 @@ export function documentOf({ issue, comments, left }, { me, base, seen = Infinit
   const f = isObject(issue.fields) ? issue.fields : {}
   const files = filesOf(issue)
   const inText = new Set()
-  /** A text names a picture by its file name alone. Of two with one name it is the newest that was there when the text was written. */
+  /**
+   * A text names a picture by its file name alone, and Jira documents nothing that ties its media id to an attachment. So it is shown only
+   * when one file alone had that name as the text was last written. The minute more: the file of a pasted picture may come after the text.
+   */
   const pictureAt = (at) => (name) => {
-    const same = files.filter((x) => x.picture && x.name === name).sort((a, b) => b.at - a.at)
-    const found = same.find((x) => x.at <= at + 60_000) ?? same.at(-1)
-    if (found) inText.add(found.id)
-    return found ? { p: found.id } : null
+    const same = files.filter((x) => x.name === name && x.at <= at + 60_000)
+    if (same.length !== 1 || !same[0].picture) return null
+    inText.add(same[0].id)
+    return { p: same[0].id }
   }
   const body = (doc, at) => bodyOf(doc, { me: me ?? undefined, base, picture: pictureAt(at) })
   const news = (e) => !e.mine && e.at > seen
@@ -92,6 +95,8 @@ export function documentOf({ issue, comments, left }, { me, base, seen = Infinit
     description,
     comments: said,
     left,
+    /** When the last thing in it happened. */
+    last: events.at(-1)?.at ?? 0,
     /** What else somebody did since: { text, time }. */
     changes: events.filter((e) => news(e) && !e.comment).slice(-10).map((e) => ({ text: `${e.by} ${e.text}`, time: isoOf(e.at) })),
     files: files.slice(0, MAX_FILES).map(({ id, name, size, picture }) => ({ id, name, size, picture, inText: inText.has(id) })),
@@ -148,14 +153,15 @@ export function itemText(doc, base) {
 export function partsOf(whole, { me, base }) {
   const doc = documentOf(whole, { me, base })
   let isCut = doc.left > 0
-  const part = (time, from, mine, body) => {
+  const part = (time, body, whose = {}) => {
     const text = textOf(body.tree)
     isCut ||= body.cut || text.length > PART
-    return { ...(time ? { time } : {}), from, mine, text: cut(text, PART) }
+    return { ...(time ? { time } : {}), ...whose, text: cut(text, PART) }
   }
   const all = [
-    part(doc.created, doc.reporter?.name ?? 'Somebody', Boolean(doc.reporter?.me), doc.description),
-    ...doc.comments.map((c) => part(c.time, c.who, c.mine, c)),
+    // Who wrote it Jira does not say: the reporter may be somebody it was written for, and others may have changed it since.
+    part(doc.created, doc.description),
+    ...doc.comments.map((c) => part(c.time, c, { from: c.who, mine: c.mine })),
   ].filter((p) => p.text)
   const [first, ...rest] = all
   let room = PARTS - (first?.text.length ?? 0)

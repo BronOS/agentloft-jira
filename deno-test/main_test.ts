@@ -118,7 +118,7 @@ Deno.test('a source as Inbox knows it: what it can, the list, a mark, an issue o
   p.noAgent()
   await p.call('open', { id: item.id, where: 'tab', agent: 'gone' })
   assertEquals([p.views[1]!.options.host, p.views[1]!.options.sendTo], ['tab', undefined])
-  if (!(await p.text(item.id)).includes('I can reproduce it with a 30 s timeout')) throw new Error('no text for the agent')
+  if (!(await p.text(p.views[0]!.options.key as string)).includes('I can reproduce it with a 30 s timeout')) throw new Error('no text for the agent')
   await p.press('web', 1)
   assertEquals(p.links, [{ url: `https://${SITE}/browse/HARB-212`, client: 7 }])
   // Read closes an overlay and leaves a tab.
@@ -165,5 +165,13 @@ Deno.test('another account: the titles of the open issues are gone; the same one
     await p.save({ email: 'lena@harbor.example' })
     await until('nameless', () => views[0]!.title === 'Issue')
     assertEquals((await p.call('snapshot')).total, 0)
+    // Its key has the account in it, so it is nobody else's issue of that number.
+    const key = views[0]!.options.key as string
+    assertEquals([key.endsWith('/10212'), views[0]!.options.params], [true, { issue: key }])
+    assertEquals((await p.issue({ do: 'hello', issue: key })).notice.title, 'This issue is from another Jira')
+    assertEquals(await p.issue({ do: 'body', issue: key, part: 'description' }), null)
+    assertEquals(await p.issue({ do: 'hello', issue: '10212' }), null)
+    const e = await p.text(key).then(() => null, (x: Error) => x)
+    assertEquals(e?.message, 'This issue is from another Jira')
   }, { kept, views })()
 })

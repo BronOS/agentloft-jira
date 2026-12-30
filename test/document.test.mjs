@@ -29,12 +29,18 @@ test('what the page shows: the facts, what is new since it was seen, and the fil
   assert.deepEqual([seen.comments.some((x) => x.isNew), seen.changes], [false, []])
 })
 
-test('of two pictures with one name it is the one that was there when the text was written', () => {
-  const of = (ago) => {
-    const d = documentOf(whole({ comments: [c(MAREK, ago, doc(picture('image.png')))], attachment: [file(START, 1, 'image.png', { ago: 500 }), file(START, 2, 'image.png', { ago: 100 })] }), me)
-    return d.comments[0].tree[0].c[0].a.p
+test('a picture stands in a text only when no other file can be meant: one alone had its name when the text was written', () => {
+  const of = (ago, ...files) => {
+    const d = documentOf(whole({ comments: [c(MAREK, ago, doc(picture('image.png')))], attachment: files.map((at, n) => file(START, n + 1, 'image.png', { ago: at })) }), me)
+    return [d.comments[0].tree[0].c[0].a.p ?? null, d.files.map((f) => f.inText)]
   }
-  assert.deepEqual([of(400), of(50)], ['1', '2'])
+  assert.deepEqual(of(400, 500), ['1', [true]])
+  assert.deepEqual(of(400, 500, 100), ['1', [true, false]], 'the second came later')
+  assert.deepEqual(of(50, 500, 100), [null, [false, false]])
+  assert.deepEqual(of(400, 400, 399.5), [null, [false, false]], 'the second came within the minute')
+  assert.deepEqual(of(400, 100), [null, [false]], 'the one that was meant is gone')
+  // Jira may say of a picture pasted into a comment that it came a moment after it.
+  assert.deepEqual(of(400, 399.9), ['1', [true]])
 })
 
 test('what an agent gets', () => {
@@ -86,6 +92,12 @@ test('for a program that sorts: 10,000 characters a part, 50,000 in all, the des
   assert.deepEqual(got.parts.map((x) => x.text[0]), ['d', '5', '6', '7', '8'])
   assert.ok(got.parts.every((x) => x.text.length <= 10_000) && got.parts.reduce((n, x) => n + x.text.length, 0) <= 50_000)
   assert.deepEqual(partsOf(whole({}), me), { parts: [] })
+})
+
+test('whose words a description is Jira does not say, so nobody is named for it', () => {
+  const { parts } = partsOf(whole({ description: 'Written for Sam by Lena', reporter: SAM, creator: LENA, comments: [c(SAM, 5, 'mine')] }), me)
+  assert.deepEqual(parts.map((x) => [x.from, x.mine, x.text]), [[undefined, undefined, 'Written for Sam by Lena'], ['Sam Wells', true, 'mine']])
+  assert.ok(!('from' in parts[0]) && !('mine' in parts[0]))
 })
 
 test('one with nothing right in it is drawn all the same', () => {

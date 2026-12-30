@@ -3,7 +3,7 @@
 import { load } from '../testkit/agentloft.mjs'
 import { Jira, responseOf } from '../testkit/jira/jira.js'
 import { Account } from '../backend/account.js'
-import { Issues } from '../backend/issues.js'
+import { Issues, keyOf } from '../backend/issues.js'
 import { Source } from '../backend/source.js'
 
 const { Reader } = await load('testkit/inbox-feed/reader.js')
@@ -91,7 +91,7 @@ export function world({ jira = new Jira(), values = {}, token, store = new Store
     const [, name, id, more] = /\/(tenant_info|myself|search\/jql|issue|content|file)(?:\/f?(\d+))?(\/comment)?/.exec(u.pathname) ?? []
     const call = { name: more ? 'comments' : name.replace('/jql', ''), id, auth: Boolean(init.headers.authorization), at: clock.run, url, host: u.host, jql: u.searchParams.get('jql') }
     w.asked.push(call)
-    const instead = await w.before(call)
+    const instead = await w.before(call, init)
     init.signal?.throwIfAborted()
     return responseOf(instead ?? jira.answer(url, init))
   }
@@ -179,10 +179,13 @@ export function world({ jira = new Jira(), values = {}, token, store = new Store
   /** A window that shows an issue, with what it was told. */
   w.page = (id, { instance = `i${++count}`, placement = instance } = {}) => {
     const page = { instance, placement, told: [], post: async (m) => void page.told.push(JSON.parse(JSON.stringify(m))) }
-    page.first = JSON.parse(JSON.stringify(w.issues.hello(page, id, w.account.owner)))
+    page.key = w.key(id)
+    page.first = JSON.parse(JSON.stringify(w.issues.hello(page, page.key)))
     page.head = () => page.told.findLast((m) => m.head)?.head ?? page.first
     return page
   }
+  /** What its views, pages and buttons call an issue of the account there is now. */
+  w.key = (id) => keyOf(w.account.owner, id)
   w.names = () => w.asked.map((a) => a.name)
   w.count = (name) => w.asked.filter((a) => a.name === name).length
   w.item = (id) => w.reader.items.get(id)

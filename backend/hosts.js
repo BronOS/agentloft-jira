@@ -63,7 +63,7 @@ function named(text) {
 /**
  * Where a link goes, when its words name another address (another host, `https` for `http`, another port) or its own has letters
  * that may pass for others; else null. Said too often it is not read any more: a file's name, two words with a dot between them, or
- * a part of the same address do not count.
+ * `www.` do not count. A name below the other one does: it may be anybody's, as at a host for pages.
  * @param {string} href from safeHref @param {string} text its words, as they stand on the page
  */
 export function elsewhere(href, text) {
@@ -81,7 +81,7 @@ export function elsewhere(href, text) {
   const host = hostOf(u.host)
   const at = u.port ? `${host}:${u.port}` : host
   const all = named(text)
-  if (all.some(({ host: h }) => h !== host && !host.endsWith(`.${h}`) && !h.endsWith(`.${host}`))) return at
+  if (all.some(({ host: h }) => h !== host)) return at
   if (all.some(({ safe }) => safe && u.protocol === 'http:')) return `http://${at}`
   const real = u.port || (u.protocol === 'http:' ? '80' : '443')
   return all.some(({ port }) => (port ? port !== real : u.port)) || /(^|\.)xn--/.test(host) ? at : null

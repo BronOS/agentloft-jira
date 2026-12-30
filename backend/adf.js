@@ -313,8 +313,9 @@ export function textOf(nodes, { bare = false } = {}) {
       const from = out.length
       kids()
       const words = out.splice(from).join('')
-      const short = (v) => v.replace(/^https?:\/\/(www\.)?|^mailto:|\/$/g, '')
-      out.push(words, short(words.trim()) === short(a.href) ? '' : ` <${a.href.length > 300 ? `${a.href.slice(0, 300)}…` : a.href}>`)
+      const said = words.trim()
+      // Only words that are the whole address say where it goes.
+      out.push(words, safeHref(said) === a.href || `mailto:${said}` === a.href ? '' : ` <${a.href.length > 300 ? `${a.href.slice(0, 300)}…` : a.href}>`)
     } else kids(n.t === 'pre' ? { ...x, kept: true } : x)
     out.push(edge)
   }

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { LIMIT, loadPictures, pictureOf } from '../backend/pictures.js'
 import { Jira } from '../testkit/jira/jira.js'
-import { comment, doc, file, issue, MAREK, p, picture, SAM } from '../testkit/jira/issues.js'
-import { MINUTE, START, world } from './world.mjs'
+import { comment, doc, file, issue, MAREK, p, picture, SAM, stamp } from '../testkit/jira/issues.js'
+import { gate, MINUTE, START, world } from './world.mjs'
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 const png = (w = 1, h = 1) => {
@@ -16,7 +16,7 @@ const png = (w = 1, h = 1) => {
 const c = (...a) => comment(START, ...a)
 const open = async (o = {}, jira = {}) => {
   const w = await world({ jira: new Jira({ issues: [issue(START, 1, { description: 'Why', comments: [c(SAM, 90, 'mine'), c(MAREK, 30, 'Hello')], ...o })], ...jira }) }).begin()
-  w.issues.open('10001')
+  w.issues.open(w.key('10001'))
   const page = w.page('10001')
   await w.settle()
   return { w, page }
@@ -31,25 +31,25 @@ test('it is read once however many windows show it, and each text is asked for',
   const head = page.head()
   assert.deepEqual([head.key, head.comments.map((x) => [x.who, x.isNew])], ['HARB-1', [['Sam Wells', false], ['Marek Novak', true]]])
   assert.ok(!JSON.stringify(head).includes('Hello'))
-  assert.deepEqual(w.issues.body('10001', head.comments[1].id).tree, [{ t: 'p', c: ['Hello'] }])
-  assert.deepEqual(w.issues.body('10001', 'description').tree, [{ t: 'p', c: ['Why'] }])
-  for (const no of ['x', undefined, '1', null]) assert.equal(w.issues.body('10001', no), null)
+  assert.deepEqual(w.issues.body(w.key('10001'), head.comments[1].id).tree, [{ t: 'p', c: ['Hello'] }])
+  assert.deepEqual(w.issues.body(w.key('10001'), 'description').tree, [{ t: 'p', c: ['Why'] }])
+  for (const no of ['x', undefined, '1', null]) assert.equal(w.issues.body(w.key('10001'), no), null)
   assert.deepEqual(w.labels.get(page.placement), { read: false, busy: false, off: false, gone: false })
-  assert.equal(w.issues.address('10001'), `https://${w.jira.host}/browse/HARB-1`)
+  assert.equal(w.issues.address(w.key('10001')), `https://${w.jira.host}/browse/HARB-1`)
 })
 
 test('marked read: the button turns, nothing is marked new, and Jira is asked nothing', async () => {
   const { w, page } = await open()
   const from = w.asked.length
-  assert.equal(await w.issues.mark('10001'), true)
+  assert.equal(await w.issues.mark(w.key('10001')), true)
   await w.settle()
   assert.deepEqual([w.labels.get(page.placement).read, page.head().comments[1].isNew, w.item('10001').read, w.asked.length], [true, false, true, from])
-  assert.equal(await w.issues.mark('10001'), false)
+  assert.equal(await w.issues.mark(w.key('10001')), false)
   assert.deepEqual([page.head().comments[1].isNew, page.head().comments[0].isNew], [true, false])
   w.store.fail = (op, key) => {
     if (op === 'set' && key === 'marks') throw new Error('full')
   }
-  assert.equal(await w.issues.mark('10001'), null)
+  assert.equal(await w.issues.mark(w.key('10001')), null)
   assert.match(page.head().notice.title, /It is not marked read/)
   assert.equal(w.labels.get(page.placement).read, false)
 })
@@ -77,7 +77,7 @@ test('pictures: those in the text and those attached, by their bytes, from the s
 test('it is gone from Jira: said, and what was read stays', async () => {
   const { w, page } = await open()
   w.jira.issues = []
-  w.issues.again('10001')
+  w.issues.again(w.key('10001'))
   await w.settle()
   assert.match(page.head().notice.title, /no longer in Jira/)
   assert.equal(page.head().state, 'ready')
@@ -88,23 +88,23 @@ test('Jira cannot be reached: said, and tried again by itself and by the person'
   w.before = async ({ name }) => {
     if (name === 'issue') throw new TypeError('x')
   }
-  w.issues.open('10001')
+  w.issues.open(w.key('10001'))
   const page = w.page('10001')
   await w.settle()
   assert.deepEqual([page.head().state, page.head().notice.again], ['none', true])
   w.before = async () => {}
-  w.issues.again('10001')
+  w.issues.again(w.key('10001'))
   await w.settle()
   assert.equal(page.head().state, 'ready')
 })
 
 test('the token is cleared: nothing of the issue is shown, given to an agent, or answered any more; saved again, it comes back', async () => {
   const { w, page } = await open()
-  assert.match(await w.issues.text('10001'), /Hello/)
+  assert.match(await w.issues.text(page.key), /Hello/)
   await w.set({}, null)
-  assert.deepEqual([page.head().state, w.issues.body('10001', 'description'), w.issues.address('10001')], ['none', null, null])
+  assert.deepEqual([page.head().state, w.issues.body(page.key, 'description'), w.issues.address(page.key)], ['none', null, null])
   assert.match(page.head().notice.title, /not set up/)
-  await assert.rejects(w.issues.text('10001'), /not set up/)
+  await assert.rejects(w.issues.text(page.key), /not set up/)
   assert.deepEqual([w.labels.get(page.placement).off, w.labels.get(page.placement).gone], [true, true])
   await w.set({}, w.jira.classic)
   await w.pass(1_000)
@@ -113,10 +113,80 @@ test('the token is cleared: nothing of the issue is shown, given to an agent, or
   assert.match(page.head().notice.title, /another Jira/)
 })
 
+test('another Jira with an issue of the same number: the page of the first one gets nothing of it, and nothing is done or sent from there', async () => {
+  const { w, page } = await open()
+  const old = page.key
+  w.jira.email = 'lena@harbor.example'
+  Object.assign(w.jira.issues[0].fields, { summary: 'Of the other one', description: doc(p('Of the other one')) })
+  await w.set({ email: 'lena@harbor.example' })
+  await w.pass(1_000)
+  w.issues.open(w.key('10001'))
+  const second = w.page('10001')
+  await w.settle()
+  assert.deepEqual([second.head().state, second.head().title], ['ready', 'Of the other one'])
+  assert.deepEqual([page.head().state, page.head().notice.title], ['none', 'This issue is from another Jira'])
+  assert.ok(!JSON.stringify(page.told).includes('Of the other one'))
+  assert.deepEqual([w.issues.body(old, 'description'), w.issues.address(old), await w.issues.mark(old)], [null, null, null])
+  await assert.rejects(w.issues.text(old), /another Jira/)
+  assert.deepEqual([w.labels.get(page.placement).off, w.labels.get(second.placement).off, w.item('10001').read], [true, false, false])
+  assert.match(await w.issues.text(second.key), /Of the other one/)
+})
+
+test('Mark read is about what the page shows: what came meanwhile stays unread', async () => {
+  const { w, page } = await open()
+  await w.pass(MINUTE)
+  const made = comment(w.clock.now(), MAREK, 0, 'And this')
+  w.jira.issues[0].comments.push(made)
+  w.jira.issues[0].fields.updated = made.created
+  const hold = gate()
+  // The look reads it, and then the page's own reading waits.
+  let read = 0
+  w.before = async ({ name }) => {
+    if (name === 'issue' && ++read === 2) await hold
+  }
+  await w.pass(3 * MINUTE)
+  assert.deepEqual([w.item('10001').preview, page.head().comments.length], ['Marek Novak commented: And this', 2])
+  assert.equal(await w.issues.mark(page.key), false)
+  await w.settle()
+  assert.deepEqual([w.item('10001').read, w.labels.get(page.placement).read], [false, false])
+  hold.open()
+  await w.settle()
+  assert.deepEqual(page.head().comments.map((x) => x.isNew), [false, false, true])
+  assert.equal(await w.issues.mark(page.key), true)
+  await w.settle()
+  assert.equal(w.item('10001').read, true)
+})
+
+test('its text is edited: the page and an agent get the new one, also where that is no news', async () => {
+  const { w, page } = await open()
+  const { rev } = w.item('10001')
+  await w.pass(MINUTE)
+  w.jira.issues[0].fields.description = doc(p('Because'))
+  w.jira.issues[0].fields.updated = stamp(w.clock.now())
+  await w.pass(3 * MINUTE)
+  assert.equal(w.item('10001').rev, rev)
+  assert.deepEqual(w.issues.body(page.key, 'description').tree, [{ t: 'p', c: ['Because'] }])
+  assert.match(await w.issues.text(page.key), /Because/)
+  const from = w.count('issue')
+  await w.pass(30 * MINUTE)
+  assert.equal(w.count('issue'), from)
+})
+
+test('it is deleted while it is open: said by itself, and to an agent; it is not asked for again and again', async () => {
+  const { w, page } = await open()
+  w.jira.issues = []
+  await w.pass(3 * MINUTE)
+  assert.match(page.head().notice?.title ?? '', /no longer in Jira/)
+  assert.match(await w.issues.text(page.key), /no longer in Jira[^]*Hello/)
+  const from = w.count('issue')
+  await w.pass(30 * MINUTE)
+  assert.equal(w.count('issue'), from)
+})
+
 test('the token runs out while one is open: it stays, with where to go; a new token takes the notice away', async () => {
   const { w, page } = await open()
   w.jira.classic = 'NEW'
-  w.issues.again('10001')
+  w.issues.again(w.key('10001'))
   await w.settle()
   assert.deepEqual([page.head().state, /Settings › Plugins › Jira/.test(page.head().notice.text), page.head().notice.again], ['ready', true, false])
   await w.set({}, 'NEW')

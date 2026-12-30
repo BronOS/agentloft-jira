@@ -16,6 +16,8 @@ export class Marks {
   since = Infinity
   /** By issue: { at, unread? }. */
   #by = new Map()
+  /** The same as the storage has them. */
+  #kept = new Map()
   #owner = null
   #line = Promise.resolve()
   #o
@@ -31,6 +33,7 @@ export class Marks {
     const mine = kept?.owner === owner && isTime(kept.since) && typeof kept.by === 'object' && kept.by !== null
     this.#owner = owner
     this.#by = new Map(mine ? Object.entries(kept.by).flatMap(([id, m]) => (Array.isArray(m) && isTime(m[0]) ? [[id, { at: m[0], ...(m[1] ? { unread: true } : {}) }]] : [])) : [])
+    this.#kept = new Map(this.#by)
     this.since = mine ? kept.since : this.#o.time.now() - FIRST_MS
     if (!mine) await this.#write()
   }
@@ -39,6 +42,7 @@ export class Marks {
   async drop() {
     this.#owner = null
     this.#by.clear()
+    this.#kept.clear()
     this.since = Infinity
     await this.#o.store.delete(KEY)
   }
@@ -48,16 +52,20 @@ export class Marks {
   }
 
   /**
-   * Marks one, here and now. Answers how to take it back, which does nothing once it was marked again.
-   * @param {string} id @param {{ at: number, unread?: true }} mark @returns {() => void}
+   * Marks one, here and now. Answers how to take it back when it could not be kept: to what the storage has, for the mark before it may
+   * have failed too. That answers whether it is taken back; not when it was kept along with another one.
+   * @param {string} id @param {{ at: number, unread?: true }} mark @returns {() => boolean}
    */
   put(id, mark) {
-    const was = this.#by.get(id)
     this.#by.set(id, mark)
     return () => {
-      if (this.#by.get(id) !== mark) return
-      if (was) this.#by.set(id, was)
+      const kept = this.#kept.get(id)
+      if (kept === mark) return false
+      // Marked again since: that one decides.
+      if (this.#by.get(id) !== mark) return true
+      if (kept) this.#by.set(id, kept)
       else this.#by.delete(id)
+      return true
     }
   }
 
@@ -70,8 +78,10 @@ export class Marks {
   #write() {
     const done = this.#line.then(async () => {
       const old = this.#o.time.now() - KEEP_MS
-      const by = [...this.#by].filter(([, m]) => m.at > old).slice(-MOST)
-      await this.#o.store.set(KEY, { owner: this.#owner, since: this.since, by: Object.fromEntries(by.map(([id, m]) => [id, m.unread ? [m.at, 1] : [m.at]])) })
+      const [owner, all] = [this.#owner, new Map(this.#by)]
+      const by = [...all].filter(([, m]) => m.at > old).slice(-MOST)
+      await this.#o.store.set(KEY, { owner, since: this.since, by: Object.fromEntries(by.map(([id, m]) => [id, m.unread ? [m.at, 1] : [m.at]])) })
+      if (this.#owner === owner) this.#kept = all
     })
     this.#line = done.catch(() => {})
     return done

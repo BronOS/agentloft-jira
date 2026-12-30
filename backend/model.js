@@ -86,11 +86,11 @@ function saidOf(e, me) {
 
 /**
  * What is kept of an issue.
- * @param {any} issue @param {any[]} comments @param {{ me: string, from: number, mentioned: boolean, updated?: number }} o
- *   `from`: older news does not count; `mentioned`: it is not the person's, so only a mention is news; `updated`: what the search said
+ * @param {any} issue @param {any[]} comments @param {{ me: string, from: number, mentioned: boolean }} o
+ *   `from`: older news does not count; `mentioned`: it is not the person's, so only a mention is news
  * @returns {object | null} null for an issue that cannot be read
  */
-export function keptOf(issue, comments, { me, from, mentioned, updated = 0 }) {
+export function keptOf(issue, comments, { me, from, mentioned }) {
   if (!isId(issue?.id) || !isObject(issue.fields)) return null
   const f = issue.fields
   const events = eventsOf(issue, comments, me)
@@ -103,7 +103,8 @@ export function keptOf(issue, comments, { me, from, mentioned, updated = 0 }) {
     title: clean(f.summary, MAX.title) || 'No summary',
     place: clean(f.project?.name, MAX.place),
     labels: [f.status, f.priority, f.issuetype].map(nameOf).filter(Boolean),
-    updated: Math.max(timeOf(f.updated), updated),
+    /** Of what was read, not of what the search says: that may know of more. */
+    updated: timeOf(f.updated),
     mentioned,
     /** The newest of somebody else's, and the newest where the person is named. */
     news: news ? { id: news.id, at: news.at, text: saidOf(news, me) } : null,

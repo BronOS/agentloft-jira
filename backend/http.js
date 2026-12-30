@@ -18,13 +18,14 @@ const MAX_RETRY_MS = 6 * 3_600_000
  * answer nobody can use), `unsafe` (never sent).
  */
 export class JiraError extends Error {
-  /** @param {string} kind @param {string} message @param {{ status?: number, retryMs?: number }} [more] */
+  /** @param {string} kind @param {string} message @param {{ status?: number, retryMs?: number, late?: boolean }} [more] `late`: no answer in time */
   constructor(kind, message, more = {}) {
     super(message)
     this.name = 'JiraError'
     this.kind = kind
     this.status = more.status
     this.retryMs = more.retryMs
+    this.late = more.late
   }
 }
 
@@ -129,7 +130,7 @@ export async function call(name, args, { host, cloud, auth, signal, timeoutMs = 
     if (e instanceof JiraError) throw e
     if (signal?.aborted) throw new JiraError('cancelled', 'The request was given up.')
     // The cause is left out: it can name the address asked for.
-    throw new JiraError('network', late.aborted ? 'Jira did not answer in time.' : 'Jira cannot be reached.')
+    throw new JiraError('network', late.aborted ? 'Jira did not answer in time.' : 'Jira cannot be reached.', { late: late.aborted })
   }
   if (res.status !== 200) throw refusal(res, bytes, { gateway: Boolean(cloud), name })
   if (wantsBytes) return bytes

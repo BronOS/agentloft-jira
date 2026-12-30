@@ -55,6 +55,11 @@ export class Account {
     return this.#who?.id ?? null
   }
 
+  /** The secret store could not be read, and nobody says when it opens. */
+  get locked() {
+    return this.#why === 'locked'
+  }
+
   /** What the settings page shows. */
   status() {
     const why = this.#why ?? this.#failed
@@ -152,8 +157,8 @@ export class Account {
       try {
         cloud = (await this.#send('tenant', {}, { signal, cloud: null }))?.cloudId
       } catch (other) {
-        // The site has said no: that is the answer, unless there is no site or no answer at all.
-        throw ['noSite', 'network', 'cancelled'].includes(other?.kind) ? other : e
+        // The site has said no: that is the answer, unless there is no site or no answer yet.
+        throw ['noSite', 'network', 'busy', 'cancelled'].includes(other?.kind) ? other : e
       }
       if (typeof cloud !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(cloud)) throw e
       const me = who(await this.#send('myself', {}, { signal, cloud }))

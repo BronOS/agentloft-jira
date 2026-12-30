@@ -17,7 +17,8 @@ const plural = (n, one, many) => (n === 1 ? one : many.replace('#', String(n)))
 const sizeText = (n) => (n === null ? '' : n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
 
 await view.ready
-const { issue, account } = view.params ?? {}
+/** With the account in it: what the backend says is always of this one. */
+const { issue } = view.params ?? {}
 const send = (message) => view.post({ issue, ...message }).catch(() => {})
 
 /** The texts, by `description` or a comment's id: { body, says, version }. */
@@ -279,7 +280,7 @@ let greeting = false
 const hello = async () => {
   if (greeting) return
   greeting = true
-  const head = await view.request({ do: 'hello', issue, account }).catch(() => null)
+  const head = await view.request({ do: 'hello', issue }).catch(() => null)
   greeting = false
   if (head) show(head)
 }

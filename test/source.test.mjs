@@ -2,6 +2,7 @@
 // and what is said when it does not answer.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { JiraError } from '../backend/http.js'
 import { Jira } from '../testkit/jira/jira.js'
 import { change, comment, doc, issue, LENA, MAREK, mention, p, SAM } from '../testkit/jira/issues.js'
 import { DAY, gate, MINUTE, START, world } from './world.mjs'
@@ -230,7 +231,7 @@ test('whole texts: what the person sees, for the rev they are of, at most 20 a m
   const w = await begin([i(1, { description: 'The checkout answers twice.', comments: [c(SAM, 60, 'mine'), c(MAREK, 30, 'Logs attached.')] })])
   const { rev } = w.item('10001')
   const got = await w.source.content({ id: '10001', rev })
-  assert.deepEqual([got.rev, got.parts.map((x) => [x.from, x.mine, x.text])], [rev, [['Lena Fischer', false, 'The checkout answers twice.'], ['Sam Wells', true, 'mine'], ['Marek Novak', false, 'Logs attached.']]])
+  assert.deepEqual([got.rev, got.parts.map((x) => [x.from, x.mine, x.text])], [rev, [[undefined, undefined, 'The checkout answers twice.'], ['Sam Wells', true, 'mine'], ['Marek Novak', false, 'Logs attached.']]])
   assert.equal(await w.source.content({ id: '10001', rev: 'c1' }), null)
   assert.equal(await w.source.content({ id: '9', rev }), null)
   await assert.rejects(w.source.content({ id: '10001' }), { code: 'badParams' })
@@ -283,4 +284,171 @@ test('a change by nobody known, and an answer that is no list', async () => {
   w.before = async ({ name }) => (name === 'search' ? { status: 200, headers: {}, body: '{"issues":7}' } : undefined)
   await w.pass(3 * MINUTE)
   assert.deepEqual([w.state().why, w.list().length], ['odd', 1])
+})
+
+test('two marks on one issue that both cannot be kept leave what was there', async () => {
+  const w = await begin([said(1)])
+  const hold = gate()
+  w.store.set = async () => (await hold, Promise.reject(new Error('full')))
+  const marks = [w.source.setRead({ ids: ['10001'], read: true }), w.source.setRead({ ids: ['10001'], read: false })]
+  await w.settle()
+  hold.open()
+  assert.deepEqual((await Promise.all(marks)).map((r) => r.refused.length), [1, 1])
+  await w.settle()
+  assert.equal(w.item('10001').read, false)
+  await w.source.setRead({ ids: ['10001'], read: true })
+  assert.equal(w.source.item('10001').read, false, 'nor does the third')
+})
+
+/** What Jira says of an issue now, for a later answer. */
+const answerOf = (w, id) => {
+  const { url } = w.asked.findLast((a) => a.name === 'issue' && a.id === id)
+  return w.jira.answer(url, { headers: { authorization: `Basic ${btoa(`${w.jira.email}:${w.jira.classic}`)}` } })
+}
+
+test('a look that is slow puts no older state over what was read meanwhile', async () => {
+  const w = await begin([said(1)])
+  const old = answerOf(w, '10001')
+  await w.pass(MINUTE)
+  say(w, 1, 'The newer one')
+  const hold = gate()
+  let first = true
+  w.before = async ({ name }) => {
+    if (name !== 'issue' || !first) return
+    first = false
+    await hold
+    return old
+  }
+  await w.pass(3 * MINUTE)
+  await w.source.whole('10001')
+  await w.settle()
+  assert.equal(w.item('10001').preview, 'Marek Novak commented: The newer one')
+  hold.open()
+  await w.pass(MINUTE)
+  assert.equal(w.item('10001').preview, 'Marek Novak commented: The newer one')
+})
+
+test('an issue whose answer is older than the search is read once more', async () => {
+  const w = await begin([said(1)])
+  const old = answerOf(w, '10001')
+  await w.pass(MINUTE)
+  say(w, 1, 'The newer one')
+  let times = 0
+  w.before = async ({ name }) => (name === 'issue' && ++times === 1 ? old : undefined)
+  await w.pass(9 * MINUTE)
+  assert.deepEqual([times, w.item('10001').preview], [2, 'Marek Novak commented: The newer one'])
+})
+
+/** Somebody else's issue where the person is named, `ago` minutes before now. */
+const named = (w, n, ago) => issue(w.clock.now(), n, { assignee: MAREK, comments: [comment(w.clock.now(), LENA, ago, doc(p(mention(SAM), ` look at ${n}`)))] })
+const ALMOST = 7 * 1440 - HOUR
+
+test('an old mention stays for as long as the issue can be read, and that is asked once an hour', async () => {
+  const w = await begin([said(1)])
+  w.jira.issues.push(named(w, 2, ALMOST), named(w, 3, 30))
+  await w.pass(3 * MINUTE)
+  assert.deepEqual(keys(w), ['HARB-1', 'HARB-2', 'HARB-3'])
+  // A new one that is deleted goes with the next look.
+  w.jira.issues.pop()
+  await w.pass(3 * MINUTE)
+  assert.deepEqual(keys(w), ['HARB-1', 'HARB-2'])
+  const from = w.count('issue')
+  await w.pass(4 * HOUR * MINUTE)
+  assert.deepEqual(keys(w), ['HARB-1', 'HARB-2'])
+  assert.ok(w.count('issue') - from <= 5, String(w.count('issue') - from))
+  w.jira.issues.pop()
+  await w.pass(63 * MINUTE)
+  assert.deepEqual(keys(w), ['HARB-1'])
+})
+
+test('old mentions are a hundred at most, and it says so', async () => {
+  const w = await begin([said(1)])
+  for (const from of [100, 200]) {
+    for (let n = 0; n < 70; n++) w.jira.issues.push(named(w, from + n, ALMOST))
+    await w.pass(2 * HOUR * MINUTE)
+  }
+  assert.equal(w.list().length, 101)
+  assert.match(w.state().text, /mentioned/)
+})
+
+test('mentions are switched off: gone at once, also when a look for them is on its way and Jira cannot be reached after', async () => {
+  const w = await begin([said(1), i(4, { assignee: MAREK, comments: [c(LENA, 30, doc(p(mention(SAM))))] })])
+  assert.deepEqual(keys(w), ['HARB-1', 'HARB-4'])
+  w.jira.issues.push(named(w, 5, 1))
+  const hold = gate()
+  w.before = async ({ name, jql }) => (name === 'search' && jql.startsWith('project') ? hold : undefined)
+  await w.pass(3 * MINUTE)
+  await w.set({ mentions: false })
+  assert.deepEqual(keys(w), ['HARB-1'])
+  hold.open()
+  w.before = async ({ name }) => {
+    if (name !== 'issue') throw new TypeError('x')
+  }
+  await w.pass(MINUTE)
+  assert.deepEqual([keys(w), w.state().why], [['HARB-1'], 'network'])
+})
+
+const LATE = () => new JiraError('network', 'Jira did not answer in time.', { late: true })
+
+test('Jira cannot be reached in the middle of a look: the look ends at once, with what was on its way', async () => {
+  const w = world({ jira: new Jira({ issues: Array.from({ length: 60 }, (_, n) => said(n + 1, n + 1)) }) })
+  w.before = async ({ name }, { signal }) => {
+    if (name !== 'issue') return
+    if (w.count('issue') === 1) throw new TypeError('x')
+    await new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason)))
+  }
+  await w.begin()
+  assert.deepEqual([w.count('issue'), w.state().why], [4, 'network'])
+})
+
+test('one issue that takes too long costs that one alone; when all do, the look ends', async () => {
+  const issues = Array.from({ length: 60 }, (_, n) => said(n + 1, n + 1))
+  const one = world({ jira: new Jira({ issues }) })
+  one.before = async ({ name, id }) => {
+    if (name === 'issue' && id === '10001') throw LATE()
+  }
+  await one.begin()
+  assert.deepEqual([one.list().length, one.state().state], [59, 'ok'])
+  const all = world({ jira: new Jira({ issues }) })
+  all.before = async ({ name }) => {
+    if (name === 'issue') throw LATE()
+  }
+  await all.begin()
+  assert.ok(all.count('issue') <= 8, String(all.count('issue')))
+  assert.equal(all.state().why, 'network')
+})
+
+test('texts for programs come one at a time, and one that waited looks again whether it may', async () => {
+  const w = await begin([said(1), said(2), said(3)])
+  let [now, most] = [0, 0]
+  const hold = gate()
+  w.before = async ({ name }) => {
+    if (name !== 'issue') return
+    most = Math.max(most, ++now)
+    await hold
+    now--
+  }
+  const from = w.count('issue')
+  const texts = ['10001', '10002', '10003'].map((id) => w.source.content({ id, rev: w.item(id).rev }))
+  await w.settle()
+  assert.equal(w.count('issue') - from, 1)
+  await w.set({ fullText: false })
+  hold.open()
+  assert.deepEqual([await Promise.all(texts), most, w.count('issue') - from], [[null, null, null], 1, 1])
+  await w.set({ fullText: true })
+  const both = await Promise.all(['10001', '10003'].map((id) => w.source.content({ id, rev: w.item(id).rev })))
+  assert.deepEqual([both.map((x) => x.parts.length), most], [[1, 1], 1])
+})
+
+test('the list is made anew a few times for a first look, and once for many marks', async () => {
+  const w = world({ jira: new Jira({ issues: Array.from({ length: 100 }, (_, n) => said(n + 1, n + 1)) }) })
+  let made = 0
+  w.issues.shown = () => void made++
+  await w.begin()
+  assert.equal(w.list().length, 100)
+  assert.ok(made <= 12, String(made))
+  made = 0
+  const { done } = await w.source.setRead({ ids: w.list().map((x) => x.id), read: true })
+  await w.settle()
+  assert.deepEqual([done.length, unread(w), made], [100, [], 1])
 })

@@ -114,6 +114,27 @@ test('the secret store is locked: said, the list is not taken away, and it goes 
   assert.deepEqual([why(next), next.list().length], [null, 1])
 })
 
+test('the store locks after the sign-in: the list stays, and it goes on by itself when it opens', async () => {
+  const w = await make().begin()
+  w.locked = true
+  await w.set({ days: '7' })
+  await w.pass(5 * MINUTE)
+  assert.deepEqual([why(w), w.state().why, w.list().length], ['locked', 'locked', 1])
+  w.locked = false
+  await w.pass(2 * MINUTE)
+  assert.deepEqual([why(w), w.state().state], [null, 'ok'])
+})
+
+test('Jira says to wait when it is asked for the cloud id: that is no wrong token, and it goes on after the wait', async () => {
+  const w = make({ token: 'ATATT-SCOPED' })
+  w.before = async ({ name }) => (name === 'tenant_info' ? { status: 429, headers: { 'retry-after': '60' }, body: '{}' } : undefined)
+  await w.begin()
+  assert.deepEqual([why(w), w.state().state], ['wait', 'error'])
+  w.before = async () => {}
+  await w.pass(2 * MINUTE)
+  assert.deepEqual([why(w), w.list().length], [null, 1])
+})
+
 test('Test asks anew, also while another question about it is on its way', async () => {
   const w = await make().begin()
   const from = w.count('myself')
