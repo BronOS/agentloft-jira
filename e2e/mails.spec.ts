@@ -94,7 +94,7 @@ test('a mail opens as its issue, with a switch to the mail and back', async ({ c
     // To the mail with the click, and back again.
     await half(page, 'Mail').click()
     await expect(mailView(page).locator('#asked')).not.toBeEmpty()
-    expect(JSON.parse((await mailView(page).locator('#asked').textContent())!)).toEqual({ args: { id: 'm1', where: 'overlay', agent: null, about: { source: 'bronos.jira', key: 'HARB-212', id: '10212' } }, handed: true })
+    expect(JSON.parse((await mailView(page).locator('#asked').textContent())!)).toEqual({ args: { id: 'm1', where: 'overlay', agent: 'claude', about: { source: 'bronos.jira', key: 'HARB-212', id: '10212' } }, handed: true })
     await expect(over(page)).toHaveCount(1)
     await mailView(page).locator('#issue').click()
     await expect(strip(page).getByRole('radio', { name: 'Issue HARB-212' })).toBeChecked()
@@ -103,6 +103,8 @@ test('a mail opens as its issue, with a switch to the mail and back', async ({ c
     await strip(page).getByRole('radio', { name: 'Issue HARB-212' }).focus()
     await page.keyboard.press('ArrowRight')
     await expect(mailView(page).locator('#asked')).toContainText('"handed":true')
+    // The agent has come along, there and back.
+    await expect(mailView(page).locator('#asked')).toContainText('"agent":"claude"')
     await close(page)
 
     // One about an older comment: that one is in sight, and in one column the page is at its top.

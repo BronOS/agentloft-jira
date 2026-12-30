@@ -23,6 +23,9 @@ export const isName = (v) => typeof v === 'string' && NAME.test(v)
 /** A time of the contract's in ms, or null. */
 export const feedTime = (v) => (typeof v === 'string' && TIME.test(v) && Date.parse(v) > 0 ? Date.parse(v) : null)
 
+/** The agent a view was opened with, by its id; null for none, and for what is no id. */
+export const agentOf = (v) => (typeof v === 'string' && v.length <= 128 && ID.test(v) ? v : null)
+
 /** The mail that `openFor` was given: { source, id, time, read }, and nothing else of it; null for what is none. */
 export function mailOf(v) {
   if (typeof v !== 'object' || v === null) return null
@@ -59,10 +62,11 @@ export function aboutMail({ issue, comments, left }, time, me) {
 }
 
 /**
- * Which mail each view was opened for, by its placement. Kept, so that the switch is there after a stop too: the mail's source, id and time.
+ * Which mail each view was opened for, by its placement. Kept, so that the switch is there after a stop too: the mail's source, id and time,
+ * and the agent that Send in the view goes to, which the mail's view gets too.
  */
 export class Mails {
-  /** By placement: { key, source, id, time, read, n }. `key`: the view's, since a placement alone may be another's by then. `n`: which opening. */
+  /** By placement: { key, source, id, time, read, agent, n }. `key`: the view's, since a placement alone may be another's by then. `n`: which opening. */
   #by = new Map()
   #n = 0
   #owner
@@ -77,10 +81,10 @@ export class Mails {
   /** @param {{ placement: number, key?: string }[]} views those there are */
   async load(views) {
     const kept = (await this.#store.get('mails').catch(() => null))?.value
-    for (const [placement, key, source, id, time, n] of Array.isArray(kept) ? kept.filter(Array.isArray) : []) {
+    for (const [placement, key, source, id, time, n, agent] of Array.isArray(kept) ? kept.filter(Array.isArray) : []) {
       const mail = mailOf({ source, id, time, read: null })
       // Whether it was read is not kept: `undefined`.
-      if (mail && views.some((v) => v.placement === placement && v.key === key)) this.#by.set(placement, { ...mail, read: undefined, key, n })
+      if (mail && views.some((v) => v.placement === placement && v.key === key)) this.#by.set(placement, { ...mail, read: undefined, agent: agentOf(agent), key, n })
       this.#n = Math.max(this.#n, Number(n) || 0)
     }
   }
@@ -97,16 +101,19 @@ export class Mails {
     return mail?.key === key ? mail : null
   }
 
-  /** `mail`: null for a view that was opened for none. */
-  put(placement, key, mail) {
+  /**
+   * `mail`: null for a view that was opened for none. `agent`: what the view was opened with.
+   * @param {number} placement @param {string} key @param {any} mail @param {unknown} [agent]
+   */
+  put(placement, key, mail, agent = null) {
     if (!mail && !this.#by.has(placement)) return
     this.#by.delete(placement)
-    if (mail) this.#by.set(placement, { ...mail, key, n: ++this.#n })
+    if (mail) this.#by.set(placement, { ...mail, agent: agentOf(agent), key, n: ++this.#n })
     for (const oldest of this.#by.keys()) if (this.#by.size > MOST) this.#by.delete(oldest)
     this.#save()
   }
 
   #save() {
-    this.#line = this.#line.then(() => this.#store.set('mails', [...this.#by].filter(([, m]) => m.key.startsWith(`${this.#owner}/`)).map(([placement, m]) => [placement, m.key, m.source, m.id, m.time, m.n]))).catch(() => {})
+    this.#line = this.#line.then(() => this.#store.set('mails', [...this.#by].filter(([, m]) => m.key.startsWith(`${this.#owner}/`)).map(([placement, m]) => [placement, m.key, m.source, m.id, m.time, m.n, m.agent]))).catch(() => {})
   }
 }

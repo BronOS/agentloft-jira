@@ -1,7 +1,7 @@
 // Jira's mails about its issues: which of the issue's events a mail is about, what is taken from a reader, and what is kept.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { aboutMail, feedTime, isName, mailOf, Mails } from '../backend/mails.js'
+import { aboutMail, agentOf, feedTime, isName, mailOf, Mails } from '../backend/mails.js'
 import { Names } from '../backend/names.js'
 import { mailSays } from '../views/issue/words.js'
 import { change, comment, issue, LENA, MAREK, SAM, stamp } from '../testkit/jira/issues.js'
@@ -54,6 +54,7 @@ test('what a reader gives is checked, and nothing else of a mail is taken', () =
   for (const bad of [null, 'x', {}, { ...good, source: 'gmail' }, { ...good, source: 'A.b' }, { ...good, id: '' }, { ...good, id: 'a b' }, { ...good, id: 'x'.repeat(201) }, { ...good, time: 'now' }, { ...good, time: '2026-13-30T09:48:00.000Z' }, { ...good, read: undefined }, { ...good, read: 1 }]) assert.equal(mailOf(bad), null, JSON.stringify(bad))
   for (const no of ['harb-1', 'HARB-0', 'HARB-01', 'HARB', '1-1', 'HARB-1/x', 'HARB-12345678901', '', null, 7]) assert.equal(isName(no), false, String(no))
   assert.ok(isName('HARB_2-1234567890'))
+  assert.deepEqual(['claude', '', 'a b', 'x'.repeat(129), 7, null, undefined].map(agentOf), ['claude', null, null, null, null, null, null])
   assert.equal(feedTime('2026-12-30T09:48:00Z'), Date.parse('2026-12-30T09:48:00Z'))
 })
 
@@ -73,17 +74,18 @@ test('after a stop a view has its mail again: only source, id and time are kept,
   const store = new Store()
   const mails = new Mails(store)
   mails.for(A)
-  mails.put(1, `${A}/HARB-1`, mail)
+  mails.put(1, `${A}/HARB-1`, mail, 'claude')
   mails.put(2, `${A}/7`, { ...mail, id: 'm2' })
   mails.put(3, `${A}/8`, { ...mail, id: 'm3' })
   // Opened again from its own row.
   mails.put(3, `${A}/8`, null)
   await new Promise(setImmediate)
-  assert.deepEqual(JSON.parse(store.data.get('mails'))[0], [1, `${A}/HARB-1`, 'bronos.gmail', 'm1', mail.time, 1])
+  assert.deepEqual(JSON.parse(store.data.get('mails'))[0], [1, `${A}/HARB-1`, 'bronos.gmail', 'm1', mail.time, 1, 'claude'])
   assert.equal(mails.of(1, `${A}/7`), null)
   const next = new Mails(store)
   await next.load([{ placement: 1, key: `${A}/HARB-1` }, { placement: 2, key: `${A}/9` }])
-  assert.deepEqual([next.of(1, `${A}/HARB-1`)?.id, next.of(1, `${A}/HARB-1`)?.read, next.of(2, `${A}/7`)], ['m1', undefined, null])
+  assert.deepEqual([next.of(1, `${A}/HARB-1`)?.id, next.of(1, `${A}/HARB-1`)?.read, next.of(1, `${A}/HARB-1`)?.agent, next.of(2, `${A}/7`)], ['m1', undefined, 'claude', null])
+  assert.equal(mails.of(2, `${A}/7`).agent, null)
   // Another Jira: the switch stays, and nothing of the last one is kept.
   next.for(B)
   await new Promise(setImmediate)

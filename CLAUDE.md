@@ -45,7 +45,8 @@ In the agentloft checkout (`../agentloft`): `docs/plugins/guide.md` is the plugi
 - `openFor` is the contract's "Mails about an item": Inbox hands on the click on a mail from `jira@<site>` whose title names an issue. The view is there
   at once, before Jira is asked; an issue that is not in the list is asked for by its key once (`number` in `http.js`), and by its number from then on.
 - The strip over the page is there only in a view that was opened for a mail. It says what the mail is about only when one event alone is near the
-  mail's time (`aboutMail`), else when the mail came. Of a mail its source, id and time are kept, so that the strip is there after a stop.
+  mail's time (`aboutMail`), else when the mail came. Of a mail its source, id and time are kept, with the agent the view was opened with, so
+  that the strip is there after a stop.
 - The manifest `collects` `inbox-feed`: agentloft lets a plugin name the provider (`to`) only then; with `uses` only the project's pick answers.
 
 ## Commands

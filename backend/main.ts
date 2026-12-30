@@ -143,7 +143,7 @@ export default definePlugin({
           return plainly()
         })
         : plainly())
-      mails.put(view.placement, key, mail)
+      mails.put(view.placement, key, mail, agent)
       issues.open(key)
       issues.mailChanged(key)
       // One that was there may have lost it, or have another summary by now.
@@ -201,7 +201,7 @@ export default definePlugin({
       const about = issues.nameOf(key)
       if (!mail) return { failed: 'The mail is not known any more. Open it from Inbox.' }
       const source = ctx.services.use(FEED, { to: mail.source as PluginId, project: view.project })
-      const args = { id: mail.id, where: view.host, agent: null, ...(about ? { about: { source: ctx.plugin.id, ...about } } : {}) }
+      const args = { id: mail.id, where: view.host, agent: mail.agent, ...(about ? { about: { source: ctx.plugin.id, ...about } } : {}) }
       try {
         await source.open!(args, { hand: true }).catch((e) => {
           // The press was too old, and the source not asked: it opens, but not by itself in front.

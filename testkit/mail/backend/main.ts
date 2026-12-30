@@ -6,7 +6,7 @@ import { AgentloftError, definePlugin } from 'agentloft:plugin'
 import type { Ctx, From, Json, PluginId, ProjectId, ViewHost } from 'agentloft:plugin'
 
 type Item = { id: string; title: string; time: string; read: boolean }
-type Opened = { id: string; where: ViewHost; about?: { source: string; key: string } }
+type Opened = { id: string; where: ViewHost; agent: string | null; about?: { source: string; key: string } }
 const FILE = new URL('./items.json', import.meta.url)
 const FEED = 'inbox-feed'
 
@@ -59,10 +59,10 @@ export default definePlugin({
       },
     })
     ctx.views.onMessage('mail', async (_: Json, page) => {
-      const { id, where, about } = opened.get(page.placement)!
+      const { id, where, agent, about } = opened.get(page.placement)!
       const { time, read } = items.find((i) => i.id === id)!
       const mail = { source: ctx.plugin.id, id, time, read }
-      await ctx.services.use(FEED, { to: about!.source as PluginId, project: page.from.project! }).openFor!({ key: about!.key, mail, where, agent: null }, { hand: true })
+      await ctx.services.use(FEED, { to: about!.source as PluginId, project: page.from.project! }).openFor!({ key: about!.key, mail, where, agent }, { hand: true })
       await (await ctx.views.list({ view: 'mail' })).find((v) => v.placement === page.placement)?.close()
       return null
     })

@@ -232,7 +232,7 @@ Deno.test('a mail opens as its issue: at once, once however it is opened, and ba
   p.mails.length = 0
   p.answers((_: string, __: Any, o: Any) => o?.hand ? Promise.reject(Object.assign(new Error('x'), { reason: 'noClick' })) : null)
   assertEquals(await p.issue({ do: 'mail' }, OWNER, at), null)
-  const asked = { name: 'inbox-feed', to: 'bronos.gmail', project: 'p1', method: 'open', args: { id: 'm1', where: 'overlay', agent: null, about: { source: 'bronos.jira', key: 'HARB-212', id: '10212' } } }
+  const asked = { name: 'inbox-feed', to: 'bronos.gmail', project: 'p1', method: 'open', args: { id: 'm1', where: 'overlay', agent: 'claude', about: { source: 'bronos.jira', key: 'HARB-212', id: '10212' } } }
   assertEquals([p.mails, view!.closed], [[{ ...asked, hand: true }, asked], true])
   for (const bad of [{}, { key: 'harb-1', mail: MAIL, where: 'tab' }, { key: 'HARB-212', where: 'tab' }, { key: 'HARB-212', mail: { ...MAIL, time: 'x' }, where: 'tab' }, { key: 'HARB-212', mail: MAIL, where: 'panel' }]) await refused(p.call('openFor', bad), 'badParams')
   // From its own row there is no switch, also in the view that was opened for the mail.
@@ -255,9 +255,10 @@ Deno.test('an issue that is in no list: called by its key until Jira says more, 
     const { head, at } = await ready(p, 1)
     assertEquals([head.mail.about, head.title], [null, 'Boxes for the glass'])
     await until('it has its name', () => views[0]!.title === 'HARB-300 Boxes for the glass')
-    await p.call('openFor', { key: 'HARB-300', mail: MAIL, where: 'tab' })
+    await p.call('openFor', { key: 'HARB-300', mail: MAIL, where: 'tab', agent: 'codex' })
     assertEquals(views.length, 1)
     await p.issue({ do: 'mail' }, OWNER, at)
+    assertEquals(p.mails[0].args.agent, 'codex')
     assertEquals(p.mails[0].args.about, { source: 'bronos.jira', key: 'HARB-300' })
     views[0]!.closed = false
   }, { kept, views })()
@@ -265,6 +266,8 @@ Deno.test('an issue that is in no list: called by its key until Jira says more, 
     await listed(p)
     more()
     assertEquals((await ready(p, 1)).head.mail.time, MAIL.time)
+    await p.issue({ do: 'mail' }, OWNER, { instance: 'w1', placement: 1 })
+    assertEquals(p.mails[0].args.agent, 'codex')
     // No word of a mail is kept.
     assertEquals((kept.get('mails') as unknown[][])[0]!.slice(2, 5), ['bronos.gmail', 'm1', MAIL.time])
   }, { kept, views })()
