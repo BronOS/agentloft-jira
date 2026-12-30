@@ -4,6 +4,7 @@
 //   node scripts/test.mjs            node, deno, lint and types
 //   node scripts/test.mjs node       one of them; also `deno`, `lint`, `types`
 //   node scripts/test.mjs e2e …      the specs in e2e/, in browsers; what follows goes to Playwright
+//   node scripts/test.mjs picture    no test: draws screenshot.png again
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -55,20 +56,24 @@ const suites = {
     needs(join(modules, 'typescript'), 'run pnpm install')
     run(process.execPath, join(modules, 'typescript/bin/tsc'), '--noEmit', '-p', 'e2e')
   },
-  e2e: () => {
+  picture: () => {
+    process.env.PICTURE = '1'
+    suites.e2e('--project=chromium')
+  },
+  e2e: (...only) => {
     const cli = join(modules, '@playwright/test/cli.js')
     needs(cli, 'run pnpm install')
     const bin = process.env.AGENTLOFT_BIN_DIR ?? join(AGENTLOFT, 'target/debug')
     for (const name of ['agentloft-daemon', 'aloft', 'stand-in-agent']) {
       needs(join(bin, name), 'run pnpm -C client build, then cargo build -p agentloft-daemon -p aloft -p stand-in-agent')
     }
-    run(process.execPath, cli, 'test', '-c', 'e2e', ...more)
+    run(process.execPath, cli, 'test', '-c', 'e2e', ...only, ...more)
   },
 }
 
 if (what === 'all') for (const name of ['node', 'deno', 'lint', 'types']) suites[name]()
 else if (suites[what]) suites[what]()
 else {
-  console.error(`No suite “${what}”: node, deno, lint, types, e2e.`)
+  console.error(`No suite “${what}”: node, deno, lint, types, e2e, picture.`)
   process.exit(1)
 }

@@ -4,7 +4,7 @@ const { defineConfig, devices }: typeof import('@playwright/test') = await load(
 
 export default defineConfig({
   testDir: '.',
-  testMatch: '*.spec.ts',
+  testMatch: process.env.PICTURE ? '*.picture.ts' : '*.spec.ts',
   workers: 1,
   timeout: 60_000,
   expect: { timeout: 10_000 },

@@ -1,39 +1,16 @@
 // This source in the real Inbox (a copy of ../agentloft-inbox, testkit/inbox.mjs): its rows, opening one, Mark read and Mark unread from both
 // sides, what the row says when something new comes, and a sign-in that fails.
 
-import { cpSync } from 'node:fs'
-import { join } from 'node:path'
-import { INBOX_REPO } from '../testkit/inbox.mjs'
 import { harbor } from '../testkit/jira/harbor.js'
 import { comment, LENA } from '../testkit/jira/issues.js'
 import { FILES } from '../testkit/jira/png.js'
-import { AxeBuilder, approveBundled, ctrlKeysEverywhere, expect, freshProject, inStrip, signInTrusted, test, type Client, type Page, type PluginId, type ProjectId } from './agentloft.ts'
-import { browse, connect, JIRA, jiraDaemon, view, type JiraDaemon } from './jira.ts'
+import { AxeBuilder, approveBundled, ctrlKeysEverywhere, expect, freshProject, signInTrusted, test, type Page } from './agentloft.ts'
+import { act, inbox, leave, linkInbox, over, row, show } from './inbox.ts'
+import { browse, connect, JIRA, jiraDaemon, view } from './jira.ts'
 
 test.describe.configure({ timeout: 150_000 })
 
-const INBOX = 'bronos.inbox' as PluginId
 const RETRIES = 'Checkout retries answer twice'
-const inbox = (page: Page) => view(page, 'a view from Inbox')
-const row = (page: Page, title: string) => inbox(page).getByRole('listitem').filter({ hasText: title })
-const act = (page: Page, name: string, title: string) => inbox(page).getByRole('button', { name: `${name}: ${title}`, exact: true })
-/** The switch beside Search: the label is what is pressed. */
-const show = (page: Page, name: string) => inbox(page).locator('.al-seg').getByText(name, { exact: true }).click()
-const over = (page: Page) => page.locator('dialog.ovl[open]')
-
-/** Inbox moves no row while the mouse is over the list. */
-async function leave(page: Page) {
-  await inbox(page).getByRole('searchbox').hover()
-  await page.mouse.click(300, 500)
-}
-
-async function linkInbox(j: JiraDaemon, client: Client, project: ProjectId, page: Page) {
-  const dir = join(j.daemon.home, 'plugins', INBOX)
-  for (const part of ['plugin.json', 'backend', 'views']) cpSync(join(INBOX_REPO, part), join(dir, part), { recursive: true })
-  const { stage } = await client.call('plugin.link', { path: dir })
-  await client.call('plugin.approve', { stage, enableIn: project })
-  await inStrip(page, 'right', /Inbox/).click()
-}
 async function shots(page: Page, name: string) {
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme })
