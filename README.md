@@ -8,7 +8,8 @@ looks at the issues that are assigned to you, that you reported and that you wat
 those. The first time, only what happened in the last 24 hours is unread.
 
 A mail that Jira sent you about an issue opens in Inbox as the issue, with a switch to the mail above it. It says what the mail is about when the
-issue itself tells. That works for mails from `jira@` your Jira's address, not from an address your company set up for them.
+issue itself tells. That works for mails from `jira@` your Jira's address, not from an address your company set up for them. It takes
+Inbox 1.2 and Gmail 1.1. From 1.0 to 1.1 agentloft asks once for your approval, because Jira may now ask the plugin that has the mail.
 
 It only reads: nothing changes in Jira, ever. Jira has no mark for what you have read, so the plugin keeps that on your computer. Issues are
 fetched by the plugin and go nowhere else, unless you send one to an agent yourself, or let Secretary read them (a setting). Your token goes
