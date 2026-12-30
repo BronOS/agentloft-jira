@@ -30,6 +30,8 @@ In the agentloft checkout (`../agentloft`): `docs/plugins/guide.md` is the plugi
 
 - Its id is Jira's number of the issue, not the key, which changes when an issue moves. `from.name` is the key: Inbox shows it first.
 - `rev` is the newest comment (`c…`), change (`h…`) or making (`m…`) by somebody else, so the person's own act changes nothing in the list.
+- The labels are what a program that sorts knows of it: "Assigned to you" when it is, then the status, the priority and the type. The whole
+  text has the newest news too when that is no comment (`partsOf`), since such a program gets the text in the place of the preview.
 - Read is: the newest news is not newer than the person's mark, their own last comment or change in Jira, or 24 hours before the first look.
 - Own issues are one search (assignee, reporter, watcher; the 300 that changed last). Jira cannot search for mentions: the issues that changed
   in the same projects are read, 7 days back and 100 at most. A setting switches it off. A mention that is older stays while the issue can be

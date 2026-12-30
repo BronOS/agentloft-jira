@@ -104,6 +104,7 @@ export function keptOf(issue, comments, { me, from, mentioned }) {
     title: clean(f.summary, MAX.title) || 'No summary',
     place: clean(f.project?.name, MAX.place),
     labels: [f.status, f.priority, f.issuetype].map(nameOf).filter(Boolean),
+    assigned: f.assignee?.accountId === me,
     /** Of what was read, not of what the search says: that may know of more. */
     updated: timeOf(f.updated),
     mentioned,
@@ -114,6 +115,9 @@ export function keptOf(issue, comments, { me, from, mentioned }) {
     mine: events.findLast((e) => e.mine)?.at ?? 0,
   }
 }
+
+/** What an earlier version kept, without whose the issue is: it stays in the list, and the next look reads it again. */
+export const broughtUp = (k) => (isObject(k) && k.assigned === undefined ? { ...k, assigned: false, updated: 0 } : k)
 
 const isTime = (v) => Number.isSafeInteger(v) && v >= 0 && v < 8.64e15
 /** Whether something read back from the storage is what `keptOf` made. */
@@ -128,6 +132,7 @@ export const isKept = (k) =>
   k.labels.every((l) => typeof l === 'string') &&
   [k.updated, k.mention, k.mine].every(isTime) &&
   typeof k.mentioned === 'boolean' &&
+  typeof k.assigned === 'boolean' &&
   (k.news === null || (isObject(k.news) && /^[chm]\d{1,19}$/.test(k.news.id) && isTime(k.news.at) && typeof k.news.text === 'string'))
 
 /**
@@ -145,6 +150,7 @@ export const lastReadOf = (kept, mark) => (mark?.unread ? 0 : Math.max(mark?.whe
 /** The feed's item, or null while there is no news in it since `from`. */
 export function itemOf(kept, seen, from) {
   if (!kept.news || kept.news.at < from) return null
+  const labels = [...new Set([...(kept.assigned ? ['Assigned to you'] : []), ...kept.labels])]
   return {
     id: kept.id,
     rev: kept.news.id,
@@ -156,6 +162,6 @@ export function itemOf(kept, seen, from) {
     ...(isName(kept.key) ? { key: kept.key } : {}),
     ...(kept.mention >= from && kept.mention ? { mentionsMe: true } : {}),
     ...(kept.place ? { place: kept.place } : {}),
-    ...(kept.labels.length ? { labels: [...new Set(kept.labels)] } : {}),
+    ...(labels.length ? { labels } : {}),
   }
 }

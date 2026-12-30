@@ -168,8 +168,11 @@ export function itemText(doc, base) {
   return `${new TextDecoder().decode(new TextEncoder().encode(out).subarray(0, ITEM_BYTES)).replace(/\ufffd$/, '')}\n\n(The rest is left out here: it is too long. It is in Jira.)`
 }
 
-/** The same for a program that sorts: { parts, cut? }, the description first, then the comments. */
-export function partsOf(whole, { me, base }) {
+/**
+ * The same for a program that sorts: { parts, cut? }, the description first, then the comments. `news`: the newest that somebody else did, as
+ * the list says it. When that is no comment ("… assigned it to you") it is a part too, at its time: else such a program never hears of it.
+ */
+export function partsOf(whole, { me, base, news }) {
   const doc = documentOf(whole, { me, base })
   let isCut = doc.left > 0
   const part = (time, body, whose = {}) => {
@@ -183,7 +186,8 @@ export function partsOf(whole, { me, base }) {
     ...doc.comments.map((c) => part(c.time, c, { from: c.who, mine: c.mine })),
   ].filter((p) => p.text)
   const [first, ...rest] = all
-  let room = PARTS - (first?.text.length ?? 0)
+  const act = news && !news.id.startsWith('c') ? { time: isoOf(news.at), text: news.text } : null
+  let room = PARTS - (first?.text.length ?? 0) - (act?.text.length ?? 0)
   const kept = []
   for (const p of rest.reverse()) {
     room -= p.text.length
@@ -193,5 +197,10 @@ export function partsOf(whole, { me, base }) {
     }
     kept.unshift(p)
   }
-  return { parts: first ? [first, ...kept] : [], ...(isCut ? { cut: true } : {}) }
+  const parts = first ? [first, ...kept] : []
+  if (act) {
+    const later = parts.findIndex((p, n) => n > 0 && Date.parse(p.time) > news.at)
+    parts.splice(later < 0 ? parts.length : later, 0, act)
+  }
+  return { parts, ...(isCut ? { cut: true } : {}) }
 }

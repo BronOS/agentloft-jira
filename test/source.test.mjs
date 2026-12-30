@@ -66,6 +66,22 @@ test('what somebody else does makes it unread again with another rev; the person
   assert.deepEqual([w.item('10001').read, w.item('10001').rev], [true, second])
 })
 
+test('a list that 1.1 kept is there at once, and is read again to know whose the issues are', async () => {
+  const w = await begin([said(1), said(2)])
+  for (const [k, v] of w.store.data) {
+    // As 1.1 wrote it: the same, without `assigned`.
+    const text = typeof v === 'string' ? v : JSON.stringify(v)
+    const old = text.replace(/\\?"assigned\\?":(true|false),/g, '')
+    w.store.data.set(k, typeof v === 'string' ? old : JSON.parse(old))
+  }
+  assert.ok(![...w.store.data].flat().some((v) => /assigned\\?":/.test(typeof v === 'string' ? v : JSON.stringify(v))))
+  const next = await w.again().begin()
+  assert.deepEqual(keys(next), keys(w))
+  assert.ok(next.list().every((x) => x.labels.includes('Assigned to you')))
+  assert.equal(next.count('issue'), 2)
+  assert.equal((await next.again().begin()).count('issue'), 0, 'once')
+})
+
 test('marks: unread stands also after the person’s own answer, over a restart, and Jira hears of none', async () => {
   const w = await begin([i(1, { comments: [c(MAREK, 60, 'one'), c(SAM, 30, 'mine')] }), said(2)])
   assert.deepEqual(unread(w), ['HARB-2'])

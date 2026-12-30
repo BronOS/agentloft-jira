@@ -117,6 +117,18 @@ test('for a program that sorts: 10,000 characters a part, 50,000 in all, the des
   assert.deepEqual(partsOf(whole({}), me), { parts: [] })
 })
 
+test('for a program that sorts: what happened last is said when it is no comment, at its time', () => {
+  const at = (n) => START - n * 60_000
+  const act = (id, n) => ({ ...me, news: { id, at: at(n), text: 'Lena Fischer assigned it to you' } })
+  const of = (o, more) => partsOf(whole(o), more).parts.map((x) => x.text)
+  const o = { description: 'd', comments: [c(MAREK, 30, 'before'), c(SAM, 5, 'after')] }
+  assert.deepEqual(of(o, act('h7', 10)), ['d', 'before', 'Lena Fischer assigned it to you', 'after'])
+  assert.deepEqual(of({ description: 'd' }, act('m7', 10)), ['d', 'Lena Fischer assigned it to you'])
+  assert.deepEqual(of({}, act('h7', 10)), ['Lena Fischer assigned it to you'])
+  assert.deepEqual(of(o, act('c7', 10)), ['d', 'before', 'after'], 'a comment is there already')
+  assert.equal(partsOf(whole({}), act('h7', 10)).parts[0].time, new Date(at(10)).toISOString())
+})
+
 test('whose words a description is Jira does not say, so nobody is named for it', () => {
   const { parts } = partsOf(whole({ description: 'Written for Sam by Lena', reporter: SAM, creator: LENA, comments: [c(SAM, 5, 'mine')] }), me)
   assert.deepEqual(parts.map((x) => [x.from, x.mine, x.text]), [[undefined, undefined, 'Written for Sam by Lena'], ['Sam Wells', true, 'mine']])

@@ -1,7 +1,7 @@
 // What counts as news in an issue, in which words, and when the person has seen it.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isKept, itemOf, keptOf, seenOf, timeOf } from '../backend/model.js'
+import { broughtUp, isKept, itemOf, keptOf, seenOf, timeOf } from '../backend/model.js'
 import { change, comment, doc, issue, LENA, MAREK, mention, node, p, SAM, text } from '../testkit/jira/issues.js'
 import { DAY, MINUTE, START } from './world.mjs'
 
@@ -61,13 +61,19 @@ test('the item: the key first, what Jira says about it, and another rev only for
     from: { name: 'HARB-212' },
     key: 'HARB-212',
     place: 'Harbor shop',
-    labels: ['In review', 'High', 'Bug'],
+    labels: ['Assigned to you', 'In review', 'High', 'Bug'],
   })
   assert.equal(itemOf(of({ ...o, comments: [...o.comments, c(SAM, 5, 'mine')] }), 0, 0).rev, item.rev)
   assert.notEqual(itemOf(of({ ...o, comments: [...o.comments, c(LENA, 5, 'new')] }), 0, 0).rev, item.rev)
   assert.equal(itemOf(of({ comments: [c(MAREK, 5, doc(p(mention(SAM))))] }), 0, 0).mentionsMe, true)
   assert.equal(itemOf(kept, 0, START), null, 'older than the list goes back')
   assert.ok(isKept(JSON.parse(JSON.stringify(kept))))
+  assert.deepEqual(itemOf(of({ ...o, assignee: MAREK, reporter: SAM }), 0, 0).labels, ['In review', 'High', 'Bug'], 'reported, not assigned')
+  assert.deepEqual(itemOf(of({ ...o, assignee: null }), 0, 0).labels, ['In review', 'High', 'Bug'])
+  // Kept by 1.1: still in the list, and older than anything Jira says, so that it is read again.
+  const { assigned: _, ...old } = kept
+  assert.equal(isKept(old), false)
+  assert.deepEqual([isKept(broughtUp(old)), broughtUp(old).updated, itemOf(broughtUp(old), 0, 0).rev, broughtUp(kept)], [true, 0, item.rev, kept])
 })
 
 test('seen: by a mark, by the person’s own act in Jira, or by the day the plugin came; a mark of unread stands', () => {

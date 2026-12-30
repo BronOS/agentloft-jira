@@ -11,7 +11,7 @@ import { isId, JiraError } from './http.js'
 import { Keep } from './keep.js'
 import { feedTime } from './mails.js'
 import { Marks } from './marks.js'
-import { isKept, itemOf, keptOf, lastReadOf, seenOf, timeOf } from './model.js'
+import { broughtUp, isKept, itemOf, keptOf, lastReadOf, seenOf, timeOf } from './model.js'
 import { partsOf } from './document.js'
 import { say, whyOf } from './words.js'
 
@@ -244,7 +244,7 @@ export class Source {
       this.#texting = false
     }
     // Switched off, or something new meanwhile.
-    return there() ? { rev, ...partsOf(whole, { me: this.#o.account.me, base: this.#base() }) } : null
+    return there() ? { rev, ...partsOf(whole, { me: this.#o.account.me, base: this.#base(), news: this.#box.get(id).news }) } : null
   }
 
   // For an opened issue (issues.js)
@@ -421,7 +421,7 @@ export class Source {
     else await this.#marks.load(owner)
     if (this.#o.account.owner !== owner) return
     this.#owner = owner
-    this.#box = new Map((kept?.entries ?? []).filter((k) => isKept(k) && (this.#settings.mentions || !k.mentioned)).map((k) => [k.id, k]))
+    this.#box = new Map((kept?.entries ?? []).map(broughtUp).filter((k) => isKept(k) && (this.#settings.mentions || !k.mentioned)).map((k) => [k.id, k]))
     this.#bad.clear()
     this.#old.clear()
     if (kept) {
