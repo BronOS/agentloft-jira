@@ -46,7 +46,10 @@ In the agentloft checkout (`../agentloft`): `docs/plugins/guide.md` is the plugi
   at once, before Jira is asked; an issue that is not in the list is asked for by its key once (`number` in `http.js`), and by its number from then on.
 - The strip over the page is there only in a view that was opened for a mail. It says what the mail is about only when one event alone is near the
   mail's time (`aboutMail`), else when the mail came. Of a mail its source, id and time are kept, with the agent the view was opened with, so
-  that the strip is there after a stop.
+  that the strip is there after a stop. It goes when the view closes, and all of it at a sign-out or another account.
+- A mark or a switch is of the mail the view had at the press (`marking`, `toMail`). Whether the mail is read is not known after a stop: then the button is
+  Mark read. An overlay waits 1.5 s at most for the mail's source before Mark read closes it, so that a refusal can be read.
+- An issue that moved and is opened by its old and its new key before its number is known has two views, each with its own notes.
 - The manifest `collects` `inbox-feed`: agentloft lets a plugin name the provider (`to`) only then; with `uses` only the project's pick answers.
 
 ## Commands

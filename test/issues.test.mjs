@@ -343,6 +343,17 @@ test('the marks of a view with a mail: unread while either is; alone the mail ca
   assert.equal(w.item('10001').read, false)
   w.issues.mailChanged(page.key, { read: true, refused: 'Gmail asks to wait.' })
   assert.deepEqual([page.head().notice.title, page.head().notice.text], ['The mail is not marked read', 'Gmail asks to wait.'])
+  // Not known, as after a stop: never the way back to unread.
+  await page.mark()
+  mail.read = undefined
+  w.issues.mailChanged(page.key)
+  assert.deepEqual([w.item('10001').read, w.labels.get(page.placement).read, await page.mark(), w.item('10001').read], [true, false, true, true])
+  // One without marks is no matter.
+  mail.read = null
+  assert.equal(await page.mark(), false)
+  // Nothing of the issue is shown any more, so nothing is marked.
+  await w.set({}, null)
+  assert.deepEqual([w.labels.get(page.placement).off, await page.mark()], [true, null])
   const alone = await byName('HARB-1')
   await alone.w.settle()
   assert.deepEqual([alone.w.labels.get('v1').off, await alone.page.mark()], [false, true])

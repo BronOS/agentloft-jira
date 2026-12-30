@@ -19,7 +19,7 @@ async function refused(what: Promise<unknown>, code: string) {
 // deno-lint-ignore no-explicit-any -- the fake plays every handler's host side
 type Any = any
 type Handler = (...args: Any[]) => Any
-type View = { options: Record<string, unknown>; placement: number; title?: string; meta?: string | null; closed?: boolean }
+type View = { options: Record<string, unknown>; placement: number; title?: string; meta?: string | null; closed?: boolean; ends?: ((o: { how: string }) => void)[] }
 
 const SITE = 'harbor.atlassian.net'
 const OWNER = { principal: { kind: 'device' }, client: 7, project: 'p1' }
@@ -43,8 +43,16 @@ async function started({ values = { site: SITE, email: 'sam@harbor.example' }, t
   let agents = true
   /** What was asked of the mail's source, and what it answers. */
   const mails: Any[] = []
+  const labels = new Map<number, Any>()
   let answer: Handler = () => null
-  const says = (v: View) => ({ setTitle: (t: string) => ((v.title = t), Promise.resolve()), setMeta: (m: string | null) => ((v.meta = m), Promise.resolve()) })
+  const end = (v: View, how = 'plugin') => {
+    v.closed = true
+    for (const go of v.ends ?? []) go({ how })
+  }
+  const says = (v: View) => ({ setTitle: (t: string) => ((v.title = t), Promise.resolve()), setMeta: (m: string | null) => ((v.meta = m), Promise.resolve()),
+    setSendTo: (to: unknown) => ((v.options.sendTo = to), Promise.resolve()),
+    closed: new Promise<{ how: string }>((go) => (v.ends ??= []).push(go)),
+    close: () => (end(v), Promise.resolve()) })
   const ctx = {
     plugin: { id: 'bronos.jira' },
     storage: {
@@ -70,7 +78,7 @@ async function started({ values = { site: SITE, email: 'sam@harbor.example' }, t
     settings: { get: () => Promise.resolve(settings), secret: () => Promise.resolve(secret), watch: (h: Handler) => ((on.settings = h), Promise.resolve(h(settings)).then(() => reg)) },
     blobs: { put: () => Promise.resolve({ $blob: 'b' }) },
     links: { open: (url: string, { client }: { client: unknown }) => (links.push({ url, client }), Promise.resolve()) },
-    actions: { on: (id: string, h: Handler) => ((on[`action ${id}`] = h), reg), update: () => Promise.resolve() },
+    actions: { on: (id: string, h: Handler) => ((on[`action ${id}`] = h), reg), update: (id: string, o: Any) => (id === 'read' && labels.set(o.target.view, o), Promise.resolve()) },
     views: {
       open: (options: Record<string, unknown>) => {
         if (!agents && options.sendTo) return Promise.reject(Object.assign(new Error('no such agent'), { code: 'refused' }))
@@ -78,9 +86,10 @@ async function started({ values = { site: SITE, email: 'sam@harbor.example' }, t
         const there = views.find((v) => !v.closed && v.options.key === options.key && v.options.host === options.host)
         const v: View = there ?? { options, placement: views.length + 1, title: options.title as string }
         if (!there) views.push(v)
-        return Promise.resolve({ placement: v.placement, ...says(v) })
+        else if (options.sendTo) v.options.sendTo = options.sendTo
+        return Promise.resolve({ placement: v.placement, key: v.options.key, ...says(v) })
       },
-      list: () => Promise.resolve(views.filter((v) => !v.closed).map((v) => ({ placement: v.placement, key: v.options.key, host: v.options.host, project: v.options.project, ...says(v), close: () => ((v.closed = true), Promise.resolve()) }))),
+      list: () => Promise.resolve(views.filter((v) => !v.closed).map((v) => ({ placement: v.placement, key: v.options.key, host: v.options.host, project: v.options.project, ...says(v) }))),
       onItemText: (view: string, h: Handler) => ((on[`text ${view}`] = h), reg),
       onMessage: (view: string, h: Handler) => ((on[view] = h), reg),
       watch: (view: string, h: Handler) => (h(view === 'account' ? [{ post: (m: unknown) => (posted.push(m), Promise.resolve()) }] : []), Promise.resolve(reg)),
@@ -88,7 +97,7 @@ async function started({ values = { site: SITE, email: 'sam@harbor.example' }, t
   }
   await plugin.activate(ctx as Any)
   return {
-    links, logged, events, posted, views, kept, mails,
+    links, logged, events, posted, views, kept, mails, labels,
     answers: (h: Handler) => (answer = h),
     page: (m: unknown, from: object = OWNER) => Promise.resolve().then(() => on.account!(m, { from })),
     issue: (m: unknown, from: object = OWNER, at: object = { instance: 'w1', placement: 1 }) => Promise.resolve().then(() => on.issue!(m, { from, post: () => Promise.resolve(), ...at })),
@@ -96,7 +105,7 @@ async function started({ values = { site: SITE, email: 'sam@harbor.example' }, t
     text: (key: string, from: object = OWNER) => Promise.resolve().then(() => on['text issue']!({ key, placement: 1, from })),
     call: (method: string, args: unknown = {}, from: object = INBOX) => Promise.resolve().then(() => service[method]!(args, from)),
     save: (more: object, saved: string | null = secret) => ((secret = saved), on.settings!(settings = { ...settings, ...more })),
-    noAgent: () => (agents = false),
+    noAgent: () => (agents = false), end,
   }
 }
 /** Until it is so. */
@@ -133,7 +142,7 @@ Deno.test('a source as Inbox knows it: what it can, the list, a mark, an issue o
   assertEquals([p.views[0]!.options.title, p.views[0]!.options.sendTo !== undefined], ['HARB-212 Checkout retries answer twice', true])
   p.noAgent()
   await p.call('open', { id: item.id, where: 'tab', agent: 'gone' })
-  assertEquals([p.views[1]!.options.host, p.views[1]!.options.sendTo], ['tab', undefined])
+  assertEquals([p.views[1]!.options.host, p.views[1]!.options.sendTo], ['tab', null])
   if (!(await p.text(p.views[0]!.options.key as string)).includes('I can reproduce it with a 30 s timeout')) throw new Error('no text for the agent')
   await p.press('web', 1)
   assertEquals(p.links, [{ url: `https://${SITE}/browse/HARB-212`, client: 7 }])
@@ -209,8 +218,14 @@ Deno.test('another account: the titles of the open issues are gone; the same one
 const ready = async (p: Awaited<ReturnType<typeof started>>, placement: number) => {
   const at = { instance: `w${placement}`, placement }
   let head: Any
-  await until('it is read', async () => (head = await p.issue({ do: 'hello' }, OWNER, at)).state === 'ready')
-  await p.issue({ do: 'drawn', version: head.version }, OWNER, at)
+  // Opened anew it is read anew, and may have another version just after it was drawn.
+  await until('it is read and drawn', async () => {
+    head = await p.issue({ do: 'hello' }, OWNER, at)
+    if (head.state !== 'ready') return false
+    await new Promise((go) => setTimeout(go, 5))
+    await p.issue({ do: 'drawn', version: head.version }, OWNER, at)
+    return p.labels.get(placement)?.disabled === false
+  })
   return { head, at }
 }
 
@@ -260,16 +275,16 @@ Deno.test('an issue that is in no list: called by its key until Jira says more, 
     await p.issue({ do: 'mail' }, OWNER, at)
     assertEquals(p.mails[0].args.agent, 'codex')
     assertEquals(p.mails[0].args.about, { source: 'bronos.jira', key: 'HARB-300' })
-    views[0]!.closed = false
+    await p.call('openFor', { key: 'HARB-300', mail: MAIL, where: 'tab', agent: 'codex' })
   }, { kept, views })()
   await stopped(async (p) => {
     await listed(p)
     more()
-    assertEquals((await ready(p, 1)).head.mail.time, MAIL.time)
-    await p.issue({ do: 'mail' }, OWNER, { instance: 'w1', placement: 1 })
-    assertEquals(p.mails[0].args.agent, 'codex')
+    assertEquals((await ready(p, 2)).head.mail.time, MAIL.time)
     // No word of a mail is kept.
     assertEquals((kept.get('mails') as unknown[][])[0]!.slice(2, 5), ['bronos.gmail', 'm1', MAIL.time])
+    await p.issue({ do: 'mail' }, OWNER, { instance: 'w2', placement: 2 })
+    assertEquals(p.mails[0].args.agent, 'codex')
   }, { kept, views })()
 })
 
@@ -290,4 +305,136 @@ Deno.test('Mark read marks the mail too, without waiting for it; what its source
   await p.press('read', 1)
   assertEquals(p.mails.map(({ args }) => args.read), [true, true, false])
   assertEquals((await p.call('snapshot')).items.find((i: Any) => i.id === '10212').read, false)
+}))
+
+const items = async (p: Awaited<ReturnType<typeof started>>) => (await p.call('snapshot')).items.find((i: Any) => i.id === '10212')
+const OTHER = { ...MAIL, id: 'm2' }
+
+Deno.test('a mark and a switch are of the mail they began with, whatever the tab is opened for meanwhile', stopped(async (p) => {
+  await listed(p)
+  await p.call('openFor', { key: 'HARB-212', mail: MAIL, where: 'tab' })
+  const { at } = await ready(p, 1)
+  // The other mail comes while the issue is being marked.
+  const pressed = p.press('read', 1)
+  await Promise.resolve()
+  const opened = p.call('openFor', { key: 'HARB-212', mail: OTHER, where: 'tab' })
+  await Promise.all([pressed, opened])
+  assertEquals(p.mails.map(({ args }) => args.ids), [['m1']])
+  // And while the first one is being opened.
+  let go = (_: unknown) => {}
+  p.answers(() => new Promise((y) => (go = y)))
+  await p.call('openFor', { key: 'HARB-212', mail: MAIL, where: 'tab' })
+  const switched = p.issue({ do: 'mail' }, OWNER, at)
+  await until('it is asked', () => p.mails.length === 2)
+  await p.call('openFor', { key: 'HARB-212', mail: OTHER, where: 'tab' })
+  go(null)
+  assertEquals([await switched, p.views[0]!.closed], [null, undefined])
+  // What is said of the first mail is not said of the other one.
+  await p.call('openFor', { key: 'HARB-212', mail: MAIL, where: 'tab' })
+  await ready(p, 1)
+  await p.press('read', 1)
+  await until('it is asked', () => p.mails.length === 3)
+  await p.call('openFor', { key: 'HARB-212', mail: OTHER, where: 'tab' })
+  go({ done: [], refused: [{ id: 'm1', reason: 'busy', text: 'No.' }] })
+  await new Promise((y) => setTimeout(y, 5))
+  assertEquals((await p.issue({ do: 'hello' }, OWNER, at)).notice, null)
+}))
+
+Deno.test('an overlay waits for what the mail’s source says: it closes when the mark is taken or nothing comes, and says a refusal', stopped(async (p) => {
+  await listed(p)
+  const overlay = async (n: number, answer: Handler) => {
+    await p.call('setRead', { ids: ['10212'], read: false })
+    await p.call('openFor', { key: 'HARB-212', mail: MAIL, where: 'overlay' })
+    const { at } = await ready(p, n)
+    p.answers(answer)
+    const from = Date.now()
+    await p.press('read', n)
+    return { closed: p.views[n - 1]!.closed, ms: Date.now() - from, notice: (await p.issue({ do: 'hello' }, OWNER, at))?.notice?.text }
+  }
+  const no = await overlay(1, () => ({ done: [], refused: [{ id: 'm1', reason: 'busy', text: 'Mail asks to wait.' }] }))
+  assertEquals([no.closed, no.notice, (await items(p)).read], [undefined, 'Mail asks to wait.', true])
+  p.end(p.views[0]!)
+  const yes = await overlay(2, () => ({ done: ['m1'], refused: [] }))
+  assertEquals([yes.closed, yes.ms < 1_000], [true, true])
+  const never = await overlay(3, () => new Promise(() => {}))
+  assertEquals([never.closed, never.ms >= 1_400 && never.ms < 3_000], [true, true])
+}))
+
+Deno.test('Send in a tab that is there goes to the agent of the last opening, or to none', stopped(async (p) => {
+  await listed(p)
+  const to = async (agent: string | null, mail?: object) => {
+    await (mail ? p.call('openFor', { key: 'HARB-212', mail, where: 'tab', agent }) : p.call('open', { id: '10212', where: 'tab', agent }))
+    return p.views[0]!.options.sendTo
+  }
+  assertEquals([await to('claude'), await to(null, MAIL), await to('codex', MAIL), await to(null)], [{ newTab: { agent: 'claude' } }, null, { newTab: { agent: 'codex' } }, null])
+  await to('claude')
+  p.noAgent()
+  assertEquals([await to('gone'), p.views.length], [null, 1])
+}))
+
+Deno.test('after a stop the mail’s state is not known: Mark read, and never the issue unread', async () => {
+  const kept = new Map<string, unknown>()
+  const views: View[] = []
+  await stopped(async (p) => {
+    await listed(p)
+    await p.call('openFor', { key: 'HARB-212', mail: MAIL, where: 'tab' })
+    await p.call('setRead', { ids: ['10212'], read: true })
+  }, { kept, views })()
+  await stopped(async (p) => {
+    await listed(p)
+    await ready(p, 1)
+    assertEquals(p.labels.get(1)?.label, 'Mark read')
+    await p.press('read', 1)
+    assertEquals([p.mails.map(({ args }) => args), (await items(p)).read], [[{ ids: ['m1'], read: true }], true])
+  }, { kept, views })()
+})
+
+Deno.test('what is kept of a mail goes with its view, also of one that closed while the plugin was off, and all of it at a sign-out', async () => {
+  const kept = new Map<string, unknown>()
+  const views: View[] = []
+  await stopped(async (p) => {
+    await listed(p)
+    await p.call('openFor', { key: 'HARB-212', mail: MAIL, where: 'tab' })
+    await until('it is kept', () => kept.has('mails'))
+    // The plugin's own end is not the view's.
+    p.end(views[0]!, 'stopped')
+    views[0]!.closed = false
+    await new Promise((y) => setTimeout(y, 5))
+    assertEquals(kept.has('mails'), true)
+    await p.call('openFor', { key: 'HARB-208', mail: OTHER, where: 'tab' })
+    await until('both are', () => (kept.get('mails') as unknown[]).length === 2)
+    p.end(views[1]!, 'person')
+    await until('one is gone', () => (kept.get('mails') as unknown[]).length === 1)
+  }, { kept, views })()
+  views[0]!.closed = true
+  const old = structuredClone(kept.get('mails'))
+  await stopped(async () => {
+    await until('it is gone', () => !kept.has('mails'))
+  }, { kept, views })()
+  views[0]!.closed = false
+  kept.set('mails', old)
+  await stopped(async (p) => {
+    await listed(p)
+    assertEquals(kept.has('mails'), true)
+    // It is in the storage alone, as after a list that failed.
+    await p.save({ site: '' })
+    await until('all is gone', () => !kept.has('mails'))
+  }, { kept, views })()
+})
+
+Deno.test('the strip is the owner’s: a guest’s window gets none of it, and before the issue is shown Mark read marks nothing', stopped(async (p) => {
+  await listed(p)
+  await p.call('openFor', { key: 'HARB-212', mail: MAIL, where: 'tab' })
+  const heard: unknown[] = []
+  const guest = { instance: 'g', placement: 1, post: (m: unknown) => (heard.push(m), Promise.resolve()) }
+  for (const m of [{ do: 'hello' }, { do: 'mail' }, { do: 'drawn', version: 1 }]) await refused(p.issue(m, GUEST, guest), 'refused')
+  await refused(Promise.resolve(p.press('read', 1, GUEST)), 'refused')
+  // The page is there, but has drawn nothing.
+  await p.press('read', 1)
+  await p.issue({ do: 'hello' }, OWNER, { instance: 'w1', placement: 1 })
+  await p.press('read', 1)
+  assertEquals([p.mails, (await items(p)).read], [[], false])
+  await ready(p, 1)
+  await p.press('read', 1)
+  assertEquals([p.mails.length, (await items(p)).read, heard, p.views[0]!.options.params], [1, true, [], undefined])
 }))

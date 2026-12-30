@@ -7,8 +7,8 @@ import { PLUGIN } from '../testkit/agentloft.mjs'
 import { harbor } from '../testkit/jira/harbor.js'
 import { comment, issue, LENA, MAREK } from '../testkit/jira/issues.js'
 import { FILES } from '../testkit/jira/png.js'
-import { AxeBuilder, expect, freshProject, linkAndApprove, signInTrusted, test, type BrowserContext, type Page } from './agentloft.ts'
-import { linkInbox, over, row, show } from './inbox.ts'
+import { approveBundled, AxeBuilder, expect, freshProject, linkAndApprove, signInTrusted, test, type BrowserContext, type Page, type PluginId } from './agentloft.ts'
+import { INBOX, linkInbox, over, row, show } from './inbox.ts'
 import { browse, connect, jiraDaemon, shots, view, type JiraDaemon } from './jira.ts'
 
 test.use({ viewport: { width: 1360, height: 900 }, actionTimeout: 15_000 })
@@ -60,6 +60,7 @@ async function begin(j: JiraDaemon, context: BrowserContext, page: Page) {
   await linkInbox(j, client, project, page)
   await connect(client)
   await expect(row(page, 'Prices of the spring list')).toBeVisible({ timeout: 30_000 })
+  return { client, project }
 }
 
 test('a mail opens as its issue, with a switch to the mail and back', async ({ context, page }) => {
@@ -156,12 +157,15 @@ test('Mark read and Mark unread are of the issue and its mail', async ({ context
   const j = await jiraDaemon()
   try {
     await begin(j, context, page)
-    // Its source does not take the mark: said on the page, which stays in a tab.
+    // Its source does not take the mark: said on the page, so the overlay stays.
     await row(page, 'It waits').locator('.open').click()
-    await over(page).getByRole('button', { name: 'Move to a tab' }).click()
-    await expect(over(page)).toHaveCount(0)
     await expect(view(page).locator('#description')).toHaveText('It has no description.')
     await page.getByRole('button', { name: 'Mark read', exact: true }).click()
+    await expect(view(page).locator('#notice-title')).toHaveText('The mail is not marked read')
+    await page.waitForTimeout(1_600)
+    await expect(over(page)).toHaveCount(1)
+    await over(page).getByRole('button', { name: 'Move to a tab' }).click()
+    await expect(over(page)).toHaveCount(0)
     await expect(view(page).locator('#notice-title')).toHaveText('The mail is not marked read')
     await expect(view(page).locator('#notice-text')).toHaveText('Mail asks to wait. Try again in a few minutes.')
     // From a tab the mail comes in a tab.
@@ -178,6 +182,8 @@ test('Mark read and Mark unread are of the issue and its mail', async ({ context
     await expect(row(page, 'Marek wrote in it')).toHaveCount(0)
     await expect(issueRow(page)).toHaveCount(0)
     await show(page, 'Read')
+    // As in `close`: all of this is quicker than a double click.
+    await page.waitForTimeout(400)
     await row(page, 'Marek wrote in it').locator('.open').click()
     await page.getByRole('button', { name: 'Mark unread', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Mark read', exact: true })).toBeVisible()
@@ -185,6 +191,29 @@ test('Mark read and Mark unread are of the issue and its mail', async ({ context
     await show(page, 'Unread')
     await expect(row(page, 'Marek wrote in it')).toBeVisible()
     await expect(issueRow(page)).toBeVisible()
+  } finally {
+    await j.daemon.stop()
+  }
+})
+
+test('a tab that is there: Send goes to the agent it was opened with last, or to none', async ({ context, page }) => {
+  const j = await jiraDaemon({ also: ['agentloft.claude', 'agentloft.codex'] })
+  try {
+    const { client, project } = await begin(j, context, page)
+    await approveBundled(j.daemon, [project])
+    await client.call('plugin.enable', { plugin: 'agentloft.codex' as PluginId, project, on: false })
+    await client.call('plugin.settings.set', { plugin: INBOX, key: 'where', value: 'tab' })
+    await row(page, 'Marek wrote in it').locator('.open').click()
+    await expect(strip(page)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Send to a new Claude Code tab', exact: true })).toBeVisible()
+    // Codex is not on here, so there is nobody to send to by default.
+    await client.call('plugin.settings.set', { plugin: INBOX, key: 'agent', value: 'codex' })
+    // Inbox hears of it, and two presses would be a double click.
+    await page.waitForTimeout(700)
+    await row(page, 'He looked').locator('.open').click()
+    await expect(page.getByRole('button', { name: 'Send to a new Claude Code tab', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Send to…' })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /HARB-212/ })).toHaveCount(1)
   } finally {
     await j.daemon.stop()
   }

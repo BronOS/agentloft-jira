@@ -9,7 +9,7 @@ import { clean, cut } from './clean.js'
 import { isId } from './http.js'
 import { isKey, Issues, keyOf } from './issues.js'
 import { Time } from './limit.js'
-import { isName, mailOf, Mails } from './mails.js'
+import { agentOf, isName, mailOf, Mails, marking } from './mails.js'
 import { Names } from './names.js'
 import { Source } from './source.js'
 import { TOKENS } from './words.js'
@@ -21,6 +21,8 @@ const FEED = 'inbox-feed'
 const TITLES = 'titles'
 /** A mark may have to wait for a place in the quota of the mail's service. */
 const MARK_MS = 60_000
+/** An overlay that Mark read closes waits so long for what the mail's source says. */
+const ANSWER_MS = 1_500
 
 let stop: (() => void) | undefined
 
@@ -33,7 +35,15 @@ export default definePlugin({
     const mails = new Mails(ctx.storage.app)
     const names = new Names(ctx.storage.app)
     await names.load()
-    await mails.load(await ctx.views.list({ view: ISSUE }).catch(() => []))
+    /** What is known of a view's mail goes with the view. `stopped` is the plugin's end, not the view's. */
+    const follow = (view: ViewHandle) => {
+      void view.closed.then(({ how }) => {
+        if (how !== 'stopped') mails.drop(view.placement, view.key ?? '')
+      })
+    }
+    const there = await ctx.views.list({ view: ISSUE }).catch(() => null)
+    await mails.load(there)
+    there?.forEach(follow)
     const refusal = (code: string, message: string, more?: object) => new AgentloftError(code as ErrorCode, message, more)
     const account: Account = new Account({
       settings: ctx.settings,
@@ -124,8 +134,15 @@ export default definePlugin({
 
     type Mail = NonNullable<ReturnType<typeof mailOf>>
     const isHow = (where: unknown, agent: unknown) => (where === 'overlay' || where === 'tab') && (agent === undefined || agent === null || typeof agent === 'string')
+    /** The last opening of each view: an earlier one that is answered later sets nothing. */
+    const last = new Map<string, object>()
     /** Opens a view, or finds the one there is. For a click handed on, so nothing is waited for before. `mail`: what it is opened for. */
-    const show = async (key: string, title: string, mail: Mail | null, { where, agent }: { where?: unknown; agent?: unknown }, from: From): Promise<null> => {
+    const show = async (key: string, title: string, mail: Mail | null, { where, agent: asked }: { where?: unknown; agent?: unknown }, from: From): Promise<null> => {
+      const agent = agentOf(asked)
+      const which = `${from.project} ${key}`
+      const me = {}
+      last.set(which, me)
+      let offered = agent !== null
       const options = {
         view: ISSUE,
         host: where as ViewHost,
@@ -136,14 +153,20 @@ export default definePlugin({
         project: from.project,
       }
       const plainly = () => ctx.views.open(options)
-      const view = await (agent
-        ? ctx.views.open({ ...options, sendTo: { newTab: { agent: agent as string } } }).catch((e) => {
+      const view = await (agent !== null
+        ? ctx.views.open({ ...options, sendTo: { newTab: { agent } } }).catch((e) => {
           // Not offered in this project: the person picks one at Send. What is about the view itself fails once more.
           if (e?.code !== 'refused' && e?.code !== 'badParams' && e?.code !== 'notFound') throw e
+          offered = false
           return plainly()
         })
         : plainly())
+      if (last.get(which) !== me) return null
+      last.delete(which)
+      // One that was there keeps the agent of the time before.
+      if (!offered) view.setSendTo(null).catch(() => {})
       mails.put(view.placement, key, mail, agent)
+      follow(view)
       issues.open(key)
       issues.mailChanged(key)
       // One that was there may have lost it, or have another summary by now.
@@ -174,13 +197,12 @@ export default definePlugin({
       if (id !== undefined) names.put(id, called, name as string)
       return await show(key, known ? titleOf(known.key, known.title) : name as string, mail, how, from)
     }
-    /** Marks the mail a view was opened for along with the issue. Nobody waits for it: its service may take a minute. */
-    const markMail = async ({ placement, key = '', project }: ViewHandle, read: boolean) => {
-      const mail = mails.of(placement, key)
+    type Linked = ReturnType<Mails['of']>
+    /** Marks the mail a view was opened for along with the issue: the one it had at the press, whatever it is opened for meanwhile. Its service may take a minute. Answers whether it was taken. */
+    const markMail = async ({ placement, key = '', project }: ViewHandle, mail: Linked, read: boolean): Promise<boolean> => {
       // `null`: it has no read marks.
-      if (!mail || mail.read === null) return
-      const before = mail.read
-      mail.read = read
+      if (!mail || mail.read === null) return true
+      const answered = marking(mail, read)
       issues.mailChanged(key)
       let refused: string | undefined
       try {
@@ -190,16 +212,16 @@ export default definePlugin({
       } catch {
         refused = 'Its source could not be asked. Try once more.'
       }
-      if (refused === undefined) return
-      if (mail.read === read) mail.read = before
-      issues.mailChanged(key, { read, refused })
+      const isLast = answered(refused === undefined)
+      if (mails.of(placement, key) === mail) issues.mailChanged(key, isLast && refused !== undefined ? { read, refused } : {})
+      return refused === undefined
     }
     /** Hands the person's press on Mail to the mail's source, and lets this view go once the mail is there. Answers why it is not, in a line. */
     const toMail = async (page: ViewInstance, key: string): Promise<Json> => {
+      const mail = mails.of(page.placement, key)
       const view = (await ctx.views.list({ view: ISSUE, project: page.from.project })).find((v) => v.placement === page.placement)
-      const mail = view && mails.of(view.placement, key)
       const about = issues.nameOf(key)
-      if (!mail) return { failed: 'The mail is not known any more. Open it from Inbox.' }
+      if (!view || !mail) return { failed: 'The mail is not known any more. Open it from Inbox.' }
       const source = ctx.services.use(FEED, { to: mail.source as PluginId, project: view.project })
       const args = { id: mail.id, where: view.host, agent: mail.agent, ...(about ? { about: { source: ctx.plugin.id, ...about } } : {}) }
       try {
@@ -214,7 +236,8 @@ export default definePlugin({
         if (reason === 'noProvider') return { failed: 'The plugin that has the mail is off here.' }
         return { failed: 'The mail could not be opened. Try once more.' }
       }
-      await view.close().catch(() => {})
+      // Opened for another one meanwhile: that press was the later one.
+      if (mails.of(view.placement, key) === mail) await view.close().catch(() => {})
       return null
     }
     /** The view a button of its header was pressed on. */
@@ -248,11 +271,21 @@ export default definePlugin({
     ctx.actions.on('read', async (target, from) => {
       const view = await viewAt(target, from)
       if (!view?.key) return
+      const mail = mails.of(view.placement, view.key)
       const read = await issues.mark(view.key, { placement: view.placement, client: from.client })
       if (read === null) return
-      void markMail(view, read)
+      const marked = markMail(view, mail, read)
       // Read is done with, as in the list. In a tab it stays: there the person closes what they are done with.
-      if (read && view.host === 'overlay') await view.close()
+      if (!read || view.host !== 'overlay') return
+      // Its source may refuse the mail's mark, which only this page can say.
+      let giveUp = () => {}
+      const late = new Promise<boolean>((go) => (giveUp = time.after(ANSWER_MS, () => go(true))))
+      const taken = await Promise.race([marked, late])
+      giveUp()
+      if (!taken) return
+      // Meanwhile it may have been pressed again, moved to a tab, or opened for another mail.
+      const now = mail ? await viewAt(target, from) : view
+      if (now?.host === 'overlay' && mails.of(view.placement, view.key) === mail && (!mail || mail.read !== false)) await now.close()
     })
     ctx.actions.on('web', async (target, from) => {
       const view = await viewAt(target, from)

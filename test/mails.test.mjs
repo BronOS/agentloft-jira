@@ -1,7 +1,7 @@
 // Jira's mails about its issues: which of the issue's events a mail is about, what is taken from a reader, and what is kept.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { aboutMail, agentOf, feedTime, isName, mailOf, Mails } from '../backend/mails.js'
+import { aboutMail, agentOf, feedTime, isName, mailOf, Mails, marking } from '../backend/mails.js'
 import { Names } from '../backend/names.js'
 import { mailSays } from '../views/issue/words.js'
 import { change, comment, issue, LENA, MAREK, SAM, stamp } from '../testkit/jira/issues.js'
@@ -47,6 +47,32 @@ test('one act that is two events is one; an edit is one of its own', () => {
   assert.deepEqual((({ act, comment }) => [act, comment])(about({ comments: [edited] }, 30)), ['edited a comment', edited.id])
 })
 
+test('people are told apart by their account, and two comments are two acts', () => {
+  const alex = (id) => ({ accountId: id, displayName: 'Alex' })
+  const at = 31
+  assert.equal(about({ comments: [c(alex('a'), at, 'x'), c(alex('b'), at - 1 / 30, 'y')] }, 30), null)
+  assert.equal(about({ comments: [c(alex('a'), at, 'x')], changes: [h(alex('b'), at, { status: ['To do', 'Done'] })] }, 30), null)
+  assert.equal(about({ comments: [c(alex('a'), at, 'x'), c(alex('a'), at - 1 / 30, 'y')] }, 30), null)
+  assert.ok(about({ comments: [c(alex('a'), at, 'x')], changes: [h(alex('a'), at, { status: ['To do', 'Done'] })] }, 30).comment)
+  // Without an account nobody knows whether they are one.
+  assert.equal(about({ comments: [c({ displayName: 'Alex' }, at, 'x')], changes: [h({ displayName: 'Alex' }, at, { status: ['To do', 'Done'] })] }, 30), null)
+})
+
+test('marks that are on their way: the last press wins, and a refusal goes back to what was taken last', () => {
+  const mail = { read: false }
+  const [one, two, three] = [marking(mail, true), marking(mail, false), marking(mail, true)]
+  assert.deepEqual([one(false), mail.read], [false, true])
+  assert.deepEqual([two(true), mail.read], [false, true])
+  assert.deepEqual([three(true), mail.read], [true, true])
+  // The last one is refused before the one ahead of it is taken.
+  const [four, five] = [marking(mail, false), marking(mail, true)]
+  assert.deepEqual([five(false), mail.read], [true, true])
+  assert.deepEqual([four(true), mail.read], [false, false])
+  const unknown = { read: undefined }
+  marking(unknown, true)(false)
+  assert.equal(unknown.read, undefined)
+})
+
 test('what a reader gives is checked, and nothing else of a mail is taken', () => {
   const good = { source: 'bronos.gmail', id: '18f0a1', time: '2026-12-30T09:48:00.000Z', read: false }
   assert.deepEqual(mailOf({ ...good, title: 'Secret' }), good)
@@ -80,7 +106,7 @@ test('after a stop a view has its mail again: only source, id and time are kept,
   // Opened again from its own row.
   mails.put(3, `${A}/8`, null)
   await new Promise(setImmediate)
-  assert.deepEqual(JSON.parse(store.data.get('mails'))[0], [1, `${A}/HARB-1`, 'bronos.gmail', 'm1', mail.time, 1, 'claude'])
+  assert.deepEqual(JSON.parse(store.data.get('mails'))[0], [1, `${A}/HARB-1`, 'bronos.gmail', 'm1', mail.time, 1, 'claude', false])
   assert.equal(mails.of(1, `${A}/7`), null)
   const next = new Mails(store)
   await next.load([{ placement: 1, key: `${A}/HARB-1` }, { placement: 2, key: `${A}/9` }])
@@ -89,9 +115,19 @@ test('after a stop a view has its mail again: only source, id and time are kept,
   // Another Jira: the switch stays, and nothing of the last one is kept.
   next.for(B)
   await new Promise(setImmediate)
-  assert.deepEqual([next.of(1, `${A}/HARB-1`)?.id, store.data.get('mails')], ['m1', '[]'])
+  assert.deepEqual([next.of(1, `${A}/HARB-1`)?.id, store.data.has('mails')], ['m1', false])
   store.data.set('mails', '{"x":1}')
   await new Mails(store).load([])
+  // Nothing of it in memory: it goes all the same.
+  store.data.set('mails', JSON.stringify([[9, `${A}/1`, 'bronos.gmail', 'm9', mail.time, 1, null, true]]))
+  const last = new Mails(store)
+  await last.load(null)
+  assert.equal(last.of(9, `${A}/1`).read, null)
+  const empty = new Mails(store)
+  await empty.load([])
+  empty.for(null)
+  await new Promise(setImmediate)
+  assert.equal(store.data.has('mails'), false)
 })
 
 test('an issue has one name for its views, whichever way it was opened first, also after it moved and after a stop', async () => {

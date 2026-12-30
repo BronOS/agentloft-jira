@@ -167,7 +167,7 @@ export class Issues {
     const item = e && this.#item(e)
     const at = e && this.#pagesOf(e).find((p) => p.page.placement === placement && p.page.from.client === client)
     const mail = this.#o.mail(placement, key)
-    if ((!item && !mail) || !e || e.marking || !at?.shows) return null
+    if (!e?.doc || !isMarkable(item, mail) || e.marking || !at?.shows) return null
     const read = !isRead(item, mail)
     // Only the mail is not so yet.
     if (!item || item.read === read) return read
@@ -231,6 +231,8 @@ export class Issues {
         e.over.abort()
         Object.assign(e, { whole: null, doc: null, trouble: null, over: new AbortController(), shown: { ...NONE } })
         e.got.clear()
+        // Its pages show nothing of it now.
+        for (const p of this.#pagesOf(e)) Object.assign(p, { version: undefined, shows: undefined })
       } else if (!not && e.loading) e.anew = true
       else if (!not && (!e.doc || e.trouble) && this.#pagesOf(e).length) void this.#load(e)
       this.#label(e)
@@ -401,7 +403,7 @@ export class Issues {
     for (const { page } of pages) {
       const drawn = pages.some((p) => p.page.placement === page.placement && p.shows)
       const mail = this.#o.mail(page.placement, e.key)
-      this.#o.label(page.placement, { read: isRead(item, mail), busy: e.marking, off: !(item || mail) || !drawn, gone: !this.address(e.key) })
+      this.#o.label(page.placement, { read: isRead(item, mail), busy: e.marking, off: !isMarkable(item, mail) || !e.doc || !drawn, gone: !this.address(e.key) })
     }
   }
 
@@ -424,8 +426,11 @@ export class Issues {
   }
 }
 
-/** Whether both are read, the issue and the mail its view was opened for. After a stop nobody knows of the mail. */
-const isRead = (item, mail) => (item ? item.read && mail?.read !== false : !mail || mail.read === true)
+/** Whether both are read, the issue and the mail its view was opened for. While that of the mail is
+ * not known, as after a stop, they are not: the button may say Mark read once too often, but never turns a read issue back. */
+const isRead = (item, mail) => (!item || item.read) && (!mail || mail.read === null || mail.read === true)
+/** Whether there is anything to mark. `null`: a mail without read marks. */
+const isMarkable = (item, mail) => Boolean(item || (mail && mail.read !== null))
 
 /** As the settings page says it, with where that page is. */
 function wordsFor(why) {
