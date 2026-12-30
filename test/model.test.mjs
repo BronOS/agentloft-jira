@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { isKept, itemOf, keptOf, seenOf, timeOf } from '../backend/model.js'
-import { change, comment, doc, issue, LENA, MAREK, mention, p, SAM } from '../testkit/jira/issues.js'
+import { change, comment, doc, issue, LENA, MAREK, mention, node, p, SAM, text } from '../testkit/jira/issues.js'
 import { DAY, MINUTE, START } from './world.mjs'
 
 const of = (o, more = {}) => {
@@ -21,7 +21,9 @@ test('Jira’s times', () => {
 
 test('what somebody else did, in words', () => {
   assert.equal(news({ comments: [c(MAREK, 5, 'I can reproduce it.')] }), 'Marek Novak commented: I can reproduce it.')
-  assert.equal(news({ comments: [c(MAREK, 5, doc(p(mention(SAM), ' can you look?')))] }), 'Marek Novak mentioned you: @Sam Wells can you look?')
+  assert.equal(news({ comments: [c(MAREK, 5, doc(p(mention(SAM), ' can you look?')))] }), 'Marek Novak mentioned you: can you look?')
+  const files = doc(p('Logs'), node('mediaSingle', [node('media', undefined, { type: 'file', id: 'x', alt: 'a.png' })]), node('taskList', [node('taskItem', [text('Look')], { state: 'DONE' })]))
+  assert.equal(news({ comments: [c(MAREK, 5, files)] }), 'Marek Novak commented: Logs - Look')
   assert.equal(news({ comments: [c(MAREK, 5, null)] }), 'Marek Novak commented: a picture or a file')
   assert.equal(news({ changes: [h(LENA, 5, { status: ['To do', 'Done'] })] }), 'Lena Fischer changed the status to Done')
   assert.equal(news({ changes: [h(LENA, 5, { assignee: [MAREK, SAM], status: ['To do', 'Done'] })] }), 'Lena Fischer assigned it to you')

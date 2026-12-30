@@ -260,7 +260,7 @@ const LIKE_OURS = /[[\uff3b\u3010\u3014\u27e6\u2772](?=\s*(?:folded\s+on|end\s+o
 
 /**
  * A tree as text. What is not a writer's own word is marked: a part the page folds, a picture, the kind of a panel in brackets, the
- * address behind a link after it, a struck out text between `~~`. `bare`: the words alone.
+ * address behind a link after it, a struck out text between `~~`. `bare`: the writer's words alone, for a line in a list.
  */
 export function textOf(nodes, { bare = false } = {}) {
   const out = []
@@ -274,9 +274,11 @@ export function textOf(nodes, { bare = false } = {}) {
     }
     if (n.t === 'br') return void out.push('\n')
     if (n.t === 'hr') return void out.push('\n---\n')
+    if (bare && (n.t === 'img' || a.kind === 'file')) return
     if (n.t === 'img') return void out.push(ours(`picture: ${a.alt}`))
     if (a.kind === 'file') return void (out.push(OPEN, 'file: '), kids(), out.push(CLOSE))
     if (n.t === 'details') {
+      if (bare) return void (out.push(`\n${a.title}\n`), kids())
       out.push(`\n${OPEN}Folded on the page: ${a.title}${CLOSE}\n`)
       kids()
       return void out.push(`\n${OPEN}End of the folded part.${CLOSE}\n`)
@@ -294,7 +296,7 @@ export function textOf(nodes, { bare = false } = {}) {
         const at = out.length
         for (const c of li.c ?? []) walk(c, x)
         const words = out.splice(at).join('').trim().replace(/\n+/g, '\n').replace(/\n/g, '\n\u00a0\u00a0')
-        const sign = n.t === 'ol' ? `${i++}.` : a.kind === 'tasks' && li.a ? `${OPEN}${li.a.done ? 'x' : ' '}${CLOSE}` : '-'
+        const sign = n.t === 'ol' ? `${i++}.` : a.kind === 'tasks' && li.a && !bare ? `${OPEN}${li.a.done ? 'x' : ' '}${CLOSE}` : '-'
         out.push(`\n${sign} ${words}`)
       }
       return void out.push(`${out.splice(from).join('')}\n\n`)

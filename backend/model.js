@@ -74,9 +74,13 @@ export function eventsOf(issue, comments, me) {
 }
 
 /** What stands under the title in the list: "Marek Novak commented: …". */
-function saidOf(e) {
+function saidOf(e, me) {
   if (!e.comment) return clean(`${e.by} ${e.text}`, MAX.preview)
-  const words = textOf(treeOf(e.comment.body, {}).tree.slice(0, 20), { bare: true })
+  const blocks = treeOf(e.comment.body, { me }).tree.slice(0, 20)
+  // "mentioned you" says it already when it begins with their name.
+  const [first] = blocks
+  if (first?.c?.[0]?.a?.kind === 'me') blocks[0] = { ...first, c: first.c.slice(1) }
+  const words = textOf(blocks, { bare: true }).replace(/^[\s,:]+/, '')
   return clean(`${e.by} ${e.mention ? 'mentioned you' : 'commented'}: ${words || 'a picture or a file'}`, MAX.preview)
 }
 
@@ -102,7 +106,7 @@ export function keptOf(issue, comments, { me, from, mentioned, updated = 0 }) {
     updated: Math.max(timeOf(f.updated), updated),
     mentioned,
     /** The newest of somebody else's, and the newest where the person is named. */
-    news: news ? { id: news.id, at: news.at, text: saidOf(news) } : null,
+    news: news ? { id: news.id, at: news.at, text: saidOf(news, me) } : null,
     mention: mention?.at ?? 0,
     /** When the person was last there, as far as Jira knows: their own comment or change. */
     mine: events.findLast((e) => e.mine)?.at ?? 0,
