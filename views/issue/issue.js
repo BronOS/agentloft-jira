@@ -4,8 +4,8 @@
 import { takeTextNotes, view } from '/sdk/1/view.js'
 import { draw, fill, place } from './draw.js'
 import { link } from './links.js'
-import { begin, opened, settle } from './place.js'
-import { due, initials, isUrgent, newSince, placesOf, when } from './words.js'
+import { aim, begin, opened, settle } from './place.js'
+import { due, initials, isUrgent, mailSays, newSince, placesOf, when } from './words.js'
 
 const $ = (id) => document.getElementById(id)
 const el = (tag, className = '', text = '') => Object.assign(document.createElement(tag), { className, textContent: text })
@@ -41,6 +41,7 @@ let coming = false
 // ---- what the backend says -------------------------------------------------------------------------------------------------
 
 function show(head) {
+  both(head.mail)
   // Read anew, as after the backend was started again: what is here stays until it is there.
   if (head.state === 'loading' && texts.size) return
   tell(head)
@@ -54,6 +55,7 @@ function show(head) {
   files(head)
   changes(head)
   comments(head)
+  find(head)
   settle()
   if (!first && !coming) opened()
   void read()
@@ -66,6 +68,7 @@ function clear() {
   order = []
   open = new Set()
   first = true
+  found = null
   $('more').open = $('earlier').open = false
   begin()
 }
@@ -86,6 +89,56 @@ function tell({ state, notice }) {
   slow = setTimeout(() => ($('waiting').textContent = 'Reading the issue from Jira… It takes longer than usual. The issue comes by itself.'), 6_000)
 }
 $('again').addEventListener('click', () => send({ do: 'again' }))
+
+// ---- the mail it was opened for ------------------------------------------------------------------------------------------------
+
+let mail
+/** What the strip says of the mail. A line on why the mail did not open stays until the next press. */
+let mailLine = ''
+const [showsIssue, showsMail] = document.getElementsByName('shows')
+function both(now) {
+  $('both').hidden = !now
+  if (now?.n !== mail?.n) {
+    showsIssue.checked = true
+    mailLine = ''
+  }
+  mail = now
+  if (!mail) return
+  $('named').textContent = `Issue ${mail.name}`.trim()
+  // Until the issue is there nobody knows what the mail is about.
+  const { text, time, at } = mailSays(mail)
+  const says = mailLine || `${text} ${time}`
+  if ($('said').textContent === says) return
+  if (mailLine) return $('said').replaceChildren(mailLine)
+  const clock = el('time', '', time)
+  clock.dateTime = at
+  $('said').replaceChildren(`${text} `, clock)
+}
+/** A press, or an arrow key: the mail's view comes, and this one goes. */
+showsMail.addEventListener('change', async () => {
+  const { n } = mail
+  const said = await view.request({ do: 'mail' }).catch(() => ({ failed: 'The mail could not be opened. Try once more.' }))
+  if (!said?.failed || mail?.n !== n) return
+  showsIssue.checked = true
+  mailLine = said.failed
+  both(mail)
+})
+showsIssue.addEventListener('change', () => {
+  mailLine = ''
+  both(mail)
+})
+
+/** Which mail the page has stood at the comment of. */
+let found = null
+/** With room for both columns the page opens at the comment its mail is about, when that is not in what is new. */
+function find({ mail, comments: list }) {
+  if (!mail || found === mail.n) return
+  found = mail.n
+  const about = mail.about?.comment
+  // The newest is in sight with what is new, if it is.
+  const newest = list.at(-1)
+  aim((about !== newest?.id || !newest?.isNew) && boxes.get(about)?.box || null)
+}
 
 // ---- around the texts ----------------------------------------------------------------------------------------------------------
 
@@ -208,7 +261,8 @@ function files({ files: list, more, pictures }) {
   line.replaceChildren(...(says2.length ? [el('span', '', says2[0]), ...(says2[1] ? [button(says2[1], () => send({ do: 'pictures' }))] : [])] : []))
 }
 
-function comments({ comments: list, left, changes }) {
+function comments({ comments: list, left, changes, mail }) {
+  const about = mail?.about?.comment
   const total = list.length + left
   // With nothing said and nothing new the issue has all the room.
   $('talk').hidden = !total && !changes.length
@@ -235,6 +289,8 @@ function comments({ comments: list, left, changes }) {
     }
     head(boxes.get(c.id), c)
   }
+  // The one its mail is about is not folded away.
+  if (about && found !== mail.n) open.add(about)
   const { earlier, recent, fresh } = placesOf(list, open)
   open = new Set([...recent, ...fresh].map((c) => c.id))
   $('earlier').hidden = !earlier.length

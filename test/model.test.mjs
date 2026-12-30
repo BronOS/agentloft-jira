@@ -59,6 +59,7 @@ test('the item: the key first, what Jira says about it, and another rev only for
     read: false,
     preview: 'Marek Novak commented: one',
     from: { name: 'HARB-212' },
+    key: 'HARB-212',
     place: 'Harbor shop',
     labels: ['In review', 'High', 'Bug'],
   })

@@ -7,6 +7,7 @@
 import { mentions, textOf, treeOf } from './adf.js'
 import { clean, MAX } from './clean.js'
 import { isId } from './http.js'
+import { isName } from './mails.js'
 
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
 const listOf = (v) => (Array.isArray(v) ? v.filter(isObject) : [])
@@ -152,6 +153,7 @@ export function itemOf(kept, seen, from) {
     read: kept.news.at <= seen,
     preview: kept.news.text,
     ...(kept.key ? { from: { name: kept.key } } : {}),
+    ...(isName(kept.key) ? { key: kept.key } : {}),
     ...(kept.mention >= from && kept.mention ? { mentionsMe: true } : {}),
     ...(kept.place ? { place: kept.place } : {}),
     ...(kept.labels.length ? { labels: [...new Set(kept.labels)] } : {}),

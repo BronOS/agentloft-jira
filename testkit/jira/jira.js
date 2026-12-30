@@ -72,7 +72,7 @@ export class Jira {
 
   #api(path, q) {
     if (this.limit) return json(this.limit.status, { errorMessages: ['Rate limit exceeded.'] }, this.limit.headers)
-    const [, what, id, more] = /^\/rest\/api\/3\/(myself|search\/jql|issue|attachment\/content)(?:\/(\d+))?(\/comment)?$/.exec(path) ?? []
+    const [, what, id, more] = /^\/rest\/api\/3\/(myself|search\/jql|issue|attachment\/content)(?:\/(\d+|[A-Z][A-Z0-9_]*-\d+))?(\/comment)?$/.exec(path) ?? []
     if (what === 'myself') return json(200, { ...this.me, active: true, accountType: 'atlassian' })
     if (what === 'search/jql') return this.#search(q)
     if (this.broken[id]) return json(this.broken[id], { errorMessages: ['Something of Sam Wells is broken.'] })
@@ -81,9 +81,10 @@ export class Jira {
       if (this.redirects || q.get('redirect') !== 'false') return { status: 303, headers: { location: `https://api.media.atlassian.com/file/f${id}/binary?token=signed&dl=true` }, body: '' }
       return { status: 200, headers: { 'content-type': 'application/octet-stream' }, bytes: this.files[id] }
     }
-    const issue = this.issues.find((i) => i.id === id)
+    // By its number, its key, or one it had before it moved.
+    const issue = this.issues.find((i) => i.id === id || (!more && (i.key === id || i.moved?.includes(id))))
     if (what !== 'issue' || !issue) return json(404, NOT_THERE)
-    const { comments, changes, watched: _, ...rest } = issue
+    const { comments, changes, watched: _, moved: _m, ...rest } = issue
     if (more) {
       const from = Number(q.get('startAt') ?? 0)
       const most = Math.min(Number(q.get('maxResults') ?? 50), 100)

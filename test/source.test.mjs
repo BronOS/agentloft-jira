@@ -244,7 +244,41 @@ test('whole texts: what the person sees, for the rev they are of, at most 20 a m
   await assert.rejects(w.source.content({ id: '10001', rev: now }), (e) => e.code === 'limited' && e.retryMs > 0)
   await w.set({ fullText: false })
   assert.equal(await w.source.content({ id: '10001', rev: now }), null)
-  assert.deepEqual(w.source.describe().can, ['open', 'setRead'])
+  assert.deepEqual(w.source.describe().can, ['open', 'setRead', 'openFor'])
+})
+
+test('the address of its mails: while an issue can be opened for one, and readers hear when that changes', async () => {
+  const w = await begin([said(1)])
+  const tracks = () => (({ can, mailsFrom }) => [can.includes('openFor'), mailsFrom])(w.source.describe())
+  const yes = [true, [`jira@${w.jira.host}`]]
+  assert.deepEqual([tracks(), w.source.snapshot({}).items[0].key], [yes, 'HARB-1'])
+  // Away for a while: an issue still opens, and comes by itself.
+  w.before = async () => {
+    throw new TypeError('x')
+  }
+  await w.pass(3 * MINUTE)
+  assert.deepEqual([w.source.snapshot({}).state.state, tracks()], ['error', yes])
+  w.before = async () => {}
+  for (const [secret, want] of [['WRONG', [false, undefined]], [w.jira.classic, yes], [null, [false, undefined]]]) {
+    const from = w.events.length
+    await w.set({}, secret)
+    await w.pass(1_000)
+    assert.deepEqual(tracks(), want, String(secret))
+    assert.ok(w.events.slice(from).some((e) => e.event === 'sync'))
+  }
+})
+
+test('a mark up to a time: what is newer than the mail stays as it is, both ways', async () => {
+  const w = await begin([said(1, 30)])
+  const mark = (read, ago) => w.source.setRead({ ids: ['10001'], read, until: new Date(START - ago * MINUTE).toISOString() })
+  const news = [{ id: '10001', reason: 'news', text: 'Something newer happened in it.' }]
+  assert.deepEqual([await mark(true, 40), w.item('10001').read], [{ done: [], refused: news }, false])
+  assert.deepEqual((await mark(true, 30)).done, ['10001'])
+  assert.equal(w.item('10001').read, true)
+  assert.deepEqual([(await mark(false, 40)).refused, w.item('10001').read], [news, true])
+  assert.deepEqual((await mark(false, 20)).done, ['10001'])
+  assert.equal(w.item('10001').read, false)
+  for (const until of ['x', 7, '2026-12-30']) await assert.rejects(w.source.setRead({ ids: ['10001'], read: true, until }), { code: 'badParams' })
 })
 
 test('nothing of an issue is kept but its item: no other text, no address, no token', async () => {

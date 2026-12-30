@@ -43,6 +43,12 @@ function idOf(id) {
   return id
 }
 
+const NAME = /^[A-Z][A-Z0-9_]{0,49}-[1-9]\d{0,9}$/
+function nameOf(name) {
+  if (typeof name !== 'string' || !NAME.test(name)) throw unsafe('not a key of an issue')
+  return name
+}
+
 function query(values) {
   const q = new URLSearchParams()
   for (const [name, value] of Object.entries(values)) if (value !== undefined) q.append(name, String(value))
@@ -67,6 +73,8 @@ const ROUTES = {
   search: { path: (a) => `${API}search/jql${query({ jql: a.jql, maxResults: 100, fields: SEARCHED, nextPageToken: a.page })}` },
   /** One issue with its first comments and its newest changes. */
   issue: { path: (a) => `${API}issue/${idOf(a.issue)}${query({ fields: FIELDS, expand: 'changelog' })}` },
+  /** The number of the issue a key names, also one it had before it moved: { id }. */
+  number: { path: (a) => `${API}issue/${nameOf(a.name)}${query({ fields: 'project' })}` },
   /** Its comments, the newest first: { comments, total }. */
   comments: { path: (a) => `${API}issue/${idOf(a.issue)}/comment${query({ startAt: a.from ?? 0, maxResults: 100, orderBy: '-created' })}` },
   /** The bytes of an attachment. `redirect=false`: from here, not by way of another host. */
@@ -90,7 +98,7 @@ export function gate({ method, url, token }, { host, cloud }) {
   const base = u.origin === siteOf(host) && !cloud ? '' : u.origin === GATEWAY && CLOUD.test(cloud ?? '') ? `/ex/jira/${cloud}` : null
   const path = base !== null && u.pathname.startsWith(base) ? u.pathname.slice(base.length) : ''
   // As it is written, too: nothing in it was put right on the way.
-  if (!token || u.href !== url || !/^\/rest\/api\/3\/(myself|search\/jql|issue\/\d{1,19}(\/comment)?|attachment\/content\/\d{1,19})$/.test(path)) {
+  if (!token || u.href !== url || !/^\/rest\/api\/3\/(myself|search\/jql|issue\/\d{1,19}(\/comment)?|issue\/[A-Z][A-Z0-9_]{0,49}-[1-9]\d{0,9}|attachment\/content\/\d{1,19})$/.test(path)) {
     throw unsafe('not an address this plugin asks')
   }
 }
@@ -189,7 +197,7 @@ function refusal(res, bytes, { gateway, name }) {
     if (status === 404 || (status >= 300 && status < 400)) return new JiraError('noSite', 'There is no Jira at that address.', { status })
   }
   // Some answers about one issue say 403 for what is no longer the person's to see.
-  if (status === 404 || (status === 403 && name === 'issue')) return new JiraError('notFound', 'It is no longer in Jira, or no longer yours to see.', { status })
+  if (status === 404 || (status === 403 && (name === 'issue' || name === 'number'))) return new JiraError('notFound', 'It is no longer in Jira, or no longer yours to see.', { status })
   if (status === 403) return new JiraError('refused', 'Jira refuses access.', { status })
   return new JiraError('bad', `Jira answered ${status}.`, { status })
 }

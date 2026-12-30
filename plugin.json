@@ -15,7 +15,7 @@
     "protocol": ["links.open"]
   },
   "contributes": {
-    "services": { "provides": { "inbox-feed": "1.0" } },
+    "services": { "provides": { "inbox-feed": "1.0" }, "collects": ["inbox-feed"] },
     "views": [
       { "id": "account", "page": "views/settings/index.html", "title": "Account", "hosts": ["settings"] },
       { "id": "issue", "page": "views/issue/index.html", "title": "Issue", "hosts": ["overlay", "tab"], "notes": true }

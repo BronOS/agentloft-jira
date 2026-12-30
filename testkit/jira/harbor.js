@@ -32,7 +32,7 @@ export function harbor(now, { files = {} } = {}) {
           c(LENA, 2_600, doc(p('Two customers wrote about it today. ', node('status', undefined, { text: 'WAITING FOR A FIX', color: 'yellow' })))),
           c(MAREK, 45, doc(p(mention(SAM), ' I can reproduce it with a 30 s timeout, logs attached.'), picture('receipts.png'), node('taskList', [node('taskItem', [text('Find the second request')], { state: 'DONE' }), node('taskItem', [text('Send one key with both')], { state: 'TODO' })]))),
         ],
-        changes: [h(LENA, 2_500, { priority: ['Medium', 'High'] }), h(LENA, 50, { status: ['To do', 'In progress'] })],
+        changes: [h(LENA, 2_500, { priority: ['Medium', 'High'] }), h(LENA, 75, { status: ['To do', 'In progress'] })],
         attachment: [file(now, 501, 'receipts.png', { size: 48_200, ago: 46 }), file(now, 502, 'basket.png', { size: 21_800 }), file(now, 503, 'pay.log', { size: 2_300, mimeType: 'text/plain' })],
       }),
       issue(now, 208, { summary: 'Prices of the spring list', status: 'Done', type: 'Story', assignee: MAREK, reporter: SAM, changes: [h(LENA, 130, { status: ['In review', 'Done'] })] }),

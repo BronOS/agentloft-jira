@@ -290,3 +290,60 @@ test('so many pictures at a time, none that is too large, and a limit of Jira’
   const stopped = await run(many, async () => Promise.reject(Object.assign(new Error('x'), { kind: 'busy' })))
   assert.ok(stopped.asked.length <= LIMIT.atOnce && stopped.later)
 })
+
+/** A window at an issue that a mail named: `name` is all that is known. */
+const byName = async (name, o = {}, mail = {}) => {
+  const w = await world({ jira: new Jira({ issues: [{ ...issue(START, 1, { assignee: MAREK, reporter: MAREK, comments: [c(MAREK, 30, 'Hello')] }), moved: ['OLD-9'], ...o }] }) }).begin()
+  w.mails.set('v1', { source: 'bronos.gmail', id: 'm1', time: new Date(START - 29 * MINUTE).toISOString(), read: false, n: 1, ...mail })
+  const page = w.page(name, { placement: 'v1' })
+  return { w, page }
+}
+
+test('an issue by its key, which is in no list: its number is asked for once, and all else goes by that', async () => {
+  const { w, page } = await byName('HARB-1')
+  assert.deepEqual([page.first.state, page.first.mail.name, page.first.mail.about], ['loading', 'HARB-1', null])
+  await w.settle()
+  assert.deepEqual([page.head().state, w.asked.filter((a) => a.name === 'number' || a.name === 'issue').map((a) => a.id), w.numbered], ['ready', ['HARB-1', '10001'], [[page.key, { id: '10001', key: 'HARB-1', title: 'Issue 1' }]]])
+  const { about, ...mail } = page.head().mail
+  assert.deepEqual([about.act, about.comment, mail], ['commented', page.head().comments[0].id, { n: 1, time: new Date(START - 29 * MINUTE).toISOString(), name: 'HARB-1' }])
+  // Not in the list, so there is no number for the mail's source.
+  assert.deepEqual(w.issues.nameOf(page.key), { key: 'HARB-1' })
+  assert.match(await w.issues.text(page.key), /^Issue HARB-1/)
+  w.issues.again(page.key)
+  await w.settle()
+  assert.equal(w.count('number'), 1)
+  // Another Jira: neither the text nor the key, and the switch to the mail stays.
+  await w.set({ email: 'lena@harbor.example' })
+  assert.deepEqual([page.head().state, page.head().mail.name, page.head().mail.about, w.issues.nameOf(page.key)], ['none', '', null, null])
+})
+
+test('one that moved is found by its old key and has the new one; one that is gone says so, with the mail at hand', async () => {
+  const { w, page } = await byName('OLD-9')
+  await w.settle()
+  assert.deepEqual([page.head().key, page.head().mail.name], ['HARB-1', 'HARB-1'])
+  const none = await byName('HARB-404')
+  await none.w.settle()
+  assert.deepEqual([none.page.head().state, none.page.head().notice.title, none.page.head().mail.name], ['none', 'This issue is no longer in Jira', 'HARB-404'])
+  assert.deepEqual(none.w.issues.nameOf(none.page.key), { key: 'HARB-404' })
+})
+
+test('the marks of a view with a mail: unread while either is; alone the mail can still be marked', async () => {
+  const { w, page } = await open()
+  const mail = { source: 'bronos.gmail', id: 'm1', time: new Date(START).toISOString(), read: false, n: 1 }
+  w.mails.set(page.placement, mail)
+  assert.equal(await page.mark(), true)
+  assert.equal(w.item('10001').read, true)
+  assert.equal(w.labels.get(page.placement).read, false)
+  // The issue is so already.
+  assert.equal(await page.mark(), true)
+  mail.read = true
+  w.issues.mailChanged(page.key)
+  assert.equal(w.labels.get(page.placement).read, true)
+  assert.equal(await page.mark(), false)
+  assert.equal(w.item('10001').read, false)
+  w.issues.mailChanged(page.key, { read: true, refused: 'Gmail asks to wait.' })
+  assert.deepEqual([page.head().notice.title, page.head().notice.text], ['The mail is not marked read', 'Gmail asks to wait.'])
+  const alone = await byName('HARB-1')
+  await alone.w.settle()
+  assert.deepEqual([alone.w.labels.get('v1').off, await alone.page.mark()], [false, true])
+})

@@ -82,14 +82,18 @@ export function world({ jira = new Jira(), values = {}, token, store = new Store
     events: [],
     warned: [],
     labels: new Map(),
+    /** What main.ts knows: numbers by key, what was told of them, and the mail of a view by its placement. */
+    numbers: new Map(),
+    numbered: [],
+    mails: new Map(),
     values: { site: jira.host, email: jira.email, days: '14', minutes: 3, mentions: true, fullText: true, ...values },
     token: token === undefined ? jira.classic : token,
     locked: false,
   }
   const answer = async (url, init) => {
     const u = new URL(url)
-    const [, name, id, more] = /\/(tenant_info|myself|search\/jql|issue|content|file)(?:\/f?(\d+))?(\/comment)?/.exec(u.pathname) ?? []
-    const call = { name: more ? 'comments' : name.replace('/jql', ''), id, auth: Boolean(init.headers.authorization), at: clock.run, url, host: u.host, jql: u.searchParams.get('jql') }
+    const [, name, id, more] = /\/(tenant_info|myself|search\/jql|issue|content|file)(?:\/f?(\d+|[A-Z][A-Z0-9_]*-\d+))?(\/comment)?/.exec(u.pathname) ?? []
+    const call = { name: more ? 'comments' : name === 'issue' && /\D/.test(id) ? 'number' : name.replace('/jql', ''), id, auth: Boolean(init.headers.authorization), at: clock.run, url, host: u.host, jql: u.searchParams.get('jql') }
     w.asked.push(call)
     // A request that is given up is over at once, whatever a test still holds.
     const over = new Promise((_, no) => init.signal?.addEventListener('abort', () => no(init.signal.reason), { once: true }))
@@ -122,6 +126,9 @@ export function world({ jira = new Jira(), values = {}, token, store = new Store
     time: clock,
     put: async (bytes, type) => ({ $blob: `${type}/${bytes.length}` }),
     label: (placement, state) => void w.labels.set(placement, state),
+    numberOf: (name) => w.numbers.get(name),
+    numbered: (key, issue) => void w.numbered.push([key, issue]),
+    mail: (placement) => w.mails.get(placement) ?? null,
   })
   w.source = new Source({
     account: w.account,

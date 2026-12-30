@@ -21,6 +21,13 @@ export function when(time, now = new Date()) {
   return at.toLocaleString(undefined, { day: 'numeric', month: 'short', ...(at.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }), hour: '2-digit', minute: '2-digit' })
 }
 
+/** Beside the switch to a mail: what the mail is about, when the issue says it, else when the mail came. { text, time, at }, `at` as an ISO time. */
+export function mailSays({ time, about }, now) {
+  const at = about?.time ?? time
+  const clock = when(at, now).replace(/^Today, /, '')
+  return about ? { text: `${about.mine ? 'You' : about.by} ${about.act},`, time: clock, at } : { text: 'Mail from', time: clock, at }
+}
+
 /** What stands over what is new. `since`: when the issue was last read, or null when that is not known. */
 export const newSince = (since, now) => (since ? `New since ${when(since, now).replace(/^(Today|Yesterday)/, (day) => day.toLowerCase())}` : 'New')
 

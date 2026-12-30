@@ -12,6 +12,8 @@ let wide = false
 let keys = false
 /** Until the person moves something, the page may put what is new in sight. */
 let opening = true
+/** What stands in sight in place of what is new: the comment that a mail is about, or null. */
+let target = null
 /** What was at the top of a column when the person last moved it: { el, top }. The last one moved is the last in the map. */
 const at = new Map()
 /** Where this file put a scroller, so that it is not taken for the person's doing. */
@@ -23,15 +25,20 @@ function scroll(el, to) {
   put.set(el, el.scrollTop)
 }
 
-/** Puts what is new in sight: all of it, or its beginning. In one column the page opens at its top. */
+/** Puts what is new in sight, or the comment the page was opened for: all of it, or its beginning. In one column the page opens at its top. */
 function show() {
-  const box = $('new')
+  const box = target?.isConnected ? target : $('new')
   if (!wide || box.hidden) return
   const [c, b] = [talk.getBoundingClientRect(), box.getBoundingClientRect()]
   const by = Math.min(b.bottom - c.bottom + 16, b.top - c.top - 12)
-  if (by > 0) scroll(talk, talk.scrollTop + by)
+  if (by > 0 || b.top < c.top) scroll(talk, talk.scrollTop + by)
 }
 
+/** From now on it is this one that the page opens at. */
+export function aim(el) {
+  target = el
+  if (el) opening = true
+}
 /** Something was drawn: above what is new it may have pushed that away. */
 export const settle = () => opening && show()
 /** All is drawn: from here on nothing moves by itself. */
@@ -39,6 +46,7 @@ export const opened = () => (opening = false)
 /** The page begins anew, with another text or none. */
 export function begin() {
   opening = true
+  target = null
   at.clear()
 }
 

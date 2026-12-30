@@ -35,6 +35,7 @@ const ALL = {
     [{ jql: 'a&b=c#', page: 'x&y' }, '/rest/api/3/search/jql?jql=a%26b%3Dc%23&maxResults=100&fields=updated%2Cproject&nextPageToken=x%26y'],
   ],
   issue: [[{ issue: '10212' }, `/rest/api/3/issue/10212?fields=${FIELDS}&expand=changelog`]],
+  number: [[{ name: 'HARB_2-212' }, '/rest/api/3/issue/HARB_2-212?fields=project']],
   comments: [
     [{ issue: '10212' }, '/rest/api/3/issue/10212/comment?startAt=0&maxResults=100&orderBy=-created'],
     [{ issue: '10212', from: 100 }, '/rest/api/3/issue/10212/comment?startAt=100&maxResults=100&orderBy=-created'],
@@ -66,7 +67,7 @@ test('nothing can be written, and nothing leads elsewhere', () => {
   const bad = [
     'https://evil.example/rest/api/3/myself', 'http://harbor.atlassian.net/rest/api/3/myself', 'https://other.atlassian.net/rest/api/3/myself',
     `${SITE}:8443/rest/api/3/myself`, 'https://harbor.atlassian.net.evil.example/rest/api/3/myself', 'https://x@harbor.atlassian.net/rest/api/3/myself',
-    `${SITE}/rest/api/3/issue`, `${SITE}/rest/api/3/issue/1/transitions`, `${SITE}/rest/api/3/issue/1/../../myself`, `${SITE}/rest/api/3/issue/1%2f..`,
+    `${SITE}/rest/api/3/issue`, `${SITE}/rest/api/3/issue/1/transitions`, `${SITE}/rest/api/3/issue/HARB-1/comment`, `${SITE}/rest/api/3/issue/harb-1`, `${SITE}/rest/api/3/issue/HARB-0`, `${SITE}/rest/api/3/issue/1/../../myself`, `${SITE}/rest/api/3/issue/1%2f..`,
     `${SITE}/rest/api/2/myself`, `${SITE}/rest/api/3/search`, `${SITE}/`, 'https://api.media.atlassian.com/file/x', `${GATE}/rest/api/3/myself`,
     `${SITE}/rest/api/3//myself`, 'not an address', `${SITE}/_edge/tenant_info`,
   ]

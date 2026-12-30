@@ -7,6 +7,9 @@ An issue has news when somebody else commented on it, changed its status, its as
 looks at the issues that are assigned to you, that you reported and that you watch, and for mentions also at what changed in the projects of
 those. The first time, only what happened in the last 24 hours is unread.
 
+A mail that Jira sent you about an issue opens in Inbox as the issue, with a switch to the mail above it. It says what the mail is about when the
+issue itself tells. That works for mails from `jira@` your Jira's address, not from an address your company set up for them.
+
 It only reads: nothing changes in Jira, ever. Jira has no mark for what you have read, so the plugin keeps that on your computer. Issues are
 fetched by the plugin and go nowhere else, unless you send one to an agent yourself, or let Secretary read them (a setting). Your token goes
 to your own Jira and to api.atlassian.com, and to no other place an answer may point to.

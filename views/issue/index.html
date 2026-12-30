@@ -12,6 +12,15 @@
     <script type="module" src="issue.js"></script>
   </head>
   <body>
+    <!-- Only in a view that was opened for a mail about the issue. Outside what notes are on. -->
+    <header id="both" hidden>
+      <fieldset class="al-seg">
+        <legend class="al-sr">Show</legend>
+        <label><input type="radio" name="shows" value="issue" checked /><span id="named">Issue</span></label>
+        <label><input type="radio" name="shows" value="mail" />Mail</label>
+      </fieldset>
+      <span id="said" role="status"></span>
+    </header>
     <div id="told" role="status">
       <div class="al-notice" id="notice" hidden>
         <div class="al-notice-text">

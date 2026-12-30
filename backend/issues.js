@@ -2,6 +2,7 @@
 //
 // - An issue is known here, and to its views and buttons, by its account and its number together (`keyOf`): two Jiras may both have a 10001,
 //   and a tab of the first one must neither show nor send what the second one says.
+// - One that a mail names by its key is called so until Jira has said its number, and its view for good (names.js). It is read by its number.
 // - An issue is read whole when it is opened, and again when a look finds that it changed or finds it no more, or the person asks. Its text
 //   is in memory alone, while a page shows it and for some minutes after. Nothing of it is ever kept.
 // - What is shown stays shown when it can no longer be read, and the page says why. But for one thing: the issues of a Jira that is no
@@ -9,6 +10,7 @@
 
 import { documentOf, itemText, plainTime } from './document.js'
 import { MINUTE } from './limit.js'
+import { aboutMail, isName } from './mails.js'
 import { timeOf } from './model.js'
 import { loadPictures } from './pictures.js'
 import { say, whyOf } from './words.js'
@@ -32,10 +34,10 @@ const NOT_IN = {
 const UNSEEN = 'Something new came that is not on this page yet. It comes by itself. Then press Mark read once more.'
 const NONE = { busy: false, failed: 0, later: false, rest: 0 }
 
-const KEY = /^([0-9a-f]{32})\/(\d{1,19})$/
-/** What an issue of an account is called here and as the `key` of its view; null for what is none. */
-export function keyOf(owner, id) {
-  const key = `${owner}/${id}`
+const KEY = /^([0-9a-f]{32})\/(?:(\d{1,19})|([A-Z][A-Z0-9_]{0,49}-[1-9]\d{0,9}))$/
+/** What an issue of an account is called here and as the `key` of its view; null for what is none. `called`: its number, or see names.js. */
+export function keyOf(owner, called) {
+  const key = `${owner}/${called}`
   return isKey(key) ? key : null
 }
 export const isKey = (key) => typeof key === 'string' && KEY.test(key)
@@ -52,7 +54,10 @@ export class Issues {
 
   /**
    * @param {{ account: import('./account.js').Account, source: () => import('./source.js').Source, time: import('./limit.js').Time,
-   *   put: (bytes: Uint8Array, type: string) => Promise<any>, label: (placement: any, state: { read: boolean, busy: boolean, off: boolean, gone: boolean }) => void }} o
+   *   put: (bytes: Uint8Array, type: string) => Promise<any>, label: (placement: any, state: { read: boolean, busy: boolean, off: boolean, gone: boolean }) => void,
+   *   numberOf: (name: string) => string | undefined, numbered: (key: string, issue: { id: string, key: string, title: string }) => void,
+   *   mail: (placement: any, key: string) => { source: string, id: string, time: string, read?: boolean | null, n: number } | null }} o
+   *   `numberOf`: of one called by its key, when it is known; `numbered`: Jira has said which one that is; `mail`: which one a view was opened for
    */
   constructor(o) {
     this.#o = o
@@ -71,7 +76,7 @@ export class Issues {
     const e = this.#entry(key)
     if (e.doc ? this.#isOld(e) : !e.trouble) void this.#load(e)
     this.#label(e)
-    return this.#head(e)
+    return this.#head(e, page)
   }
 
   /** Which issue a page shows: only what it was greeted with counts, not what it says. */
@@ -155,14 +160,17 @@ export class Issues {
 
   /**
    * Marks it the other way, for a press at a window's page; as read only when that page has drawn the newest news. Answers what it is now, or
-   * null when it could not be done, which its page then says.
+   * null when it could not be done, which its page then says. The mail its view was opened for is main.ts's to mark.
    */
   async mark(key, { placement, client }) {
     const e = this.#open.get(key)
     const item = e && this.#item(e)
     const at = e && this.#pagesOf(e).find((p) => p.page.placement === placement && p.page.from.client === client)
-    if (!item || e.marking || !at?.shows) return null
-    const read = !item.read
+    const mail = this.#o.mail(placement, key)
+    if ((!item && !mail) || !e || e.marking || !at?.shows) return null
+    const read = !isRead(item, mail)
+    // Only the mail is not so yet.
+    if (!item || item.read === read) return read
     e.marking = true
     e.unmarked = null
     this.#label(e)
@@ -178,11 +186,27 @@ export class Issues {
     return refused ? null : read
   }
 
+  /** A view was opened for another mail or for none, or its mail is marked by now. `refused`: why that did not happen, in a line. */
+  mailChanged(key, { read, refused } = {}) {
+    const e = this.#open.get(key)
+    if (!e) return
+    if (refused) e.unmarked = { why: 'unmarked', title: `The mail is not marked ${read ? 'read' : 'unread'}`, text: refused }
+    this.#label(e)
+    this.#tell(e)
+  }
+
+  /** The key and the number of what a page shows, for the mail's source: { key, id? }; null while the key is not known. */
+  nameOf(key) {
+    const e = this.#open.get(key)
+    const name = e && this.#nameOf(e)
+    return isName(name) ? { key: name, ...(this.#item(e) ? { id: e.id } : {}) } : null
+  }
+
   /** Its page in the browser; null when it is not here. */
   address(key) {
     const e = this.#open.get(key)
     const base = this.#base()
-    const name = e && !this.#notIn(e) ? (e.doc?.key ?? this.#item(e)?.key) : null
+    const name = e && !this.#notIn(e) ? this.#nameOf(e) : null
     return base && name && /^[A-Z][A-Z0-9_]{0,40}-\d{1,12}$/i.test(name) ? `${base}/browse/${name}` : null
   }
 
@@ -221,6 +245,13 @@ export class Issues {
 
   // Inside
 
+  /** The issue's key, as far as it is known. Not another Jira's. */
+  #nameOf(e) {
+    const not = this.#notIn(e)
+    if (not && not.why !== 'waiting') return undefined
+    return e.doc?.key ?? this.#item(e)?.key ?? e.name
+  }
+
   #base() {
     const { site } = this.#o.account
     return site ? `https://${site}` : undefined
@@ -228,7 +259,7 @@ export class Issues {
 
   /** What the list says of it; undefined when it is not in it, or the list is another account's. */
   #item(e) {
-    return this.#notIn(e) ? undefined : this.#o.source().item(e.id)
+    return !e.id || this.#notIn(e) ? undefined : this.#o.source().item(e.id)
   }
 
   /** Whether what was read of it may no longer be all there is. */
@@ -241,8 +272,8 @@ export class Issues {
   #entry(key) {
     let e = this.#open.get(key)
     if (!e) {
-      const [, owner, id] = KEY.exec(key)
-      e = { key, id, owner, whole: null, doc: null, version: 0, updated: 0, readAt: 0, readTime: '', seen: null, trouble: null, failedAt: 0, loading: null, marking: false, unmarked: null, got: new Map(), gotAt: this.#o.time.steady(), tried: new Set(), shown: { ...NONE }, over: new AbortController() }
+      const [, owner, number, name = null] = KEY.exec(key)
+      e = { key, id: number ?? null, name, owner, whole: null, doc: null, version: 0, updated: 0, readAt: 0, readTime: '', seen: null, trouble: null, failedAt: 0, loading: null, marking: false, unmarked: null, got: new Map(), gotAt: this.#o.time.steady(), tried: new Set(), shown: { ...NONE }, over: new AbortController() }
       this.#open.set(key, e)
     }
     e.usedAt = this.#o.time.steady()
@@ -270,11 +301,16 @@ export class Issues {
     this.#tell(e)
     try {
       if (this.#notIn(e)) return
-      const whole = await this.#o.source().whole(e.id, { signal })
+      e.id ??= this.#o.numberOf(e.name) ?? null
+      const id = e.id ?? (await this.#o.source().numberOf(e.name, { signal }))
+      if (signal.aborted) return
+      e.id = id
+      const whole = await this.#o.source().whole(id, { signal })
       if (signal.aborted) return
       Object.assign(e, { whole, readAt: this.#o.time.steady(), readTime: new Date(this.#o.time.now()).toISOString() })
       e.trouble = null
       this.#draw(e)
+      if (e.name || !this.#item(e)) this.#o.numbered(e.key, { id, key: e.doc.key, title: e.doc.title })
     } catch (err) {
       if (signal.aborted) return
       e.failedAt = this.#o.time.steady()
@@ -318,8 +354,16 @@ export class Issues {
     e.gotAt = now
   }
 
-  /** What the page draws around the texts, which it asks for one by one. */
-  #head(e) {
+  /** What a page draws around the texts, which it asks for one by one, and over it the switch to the mail it was opened for. */
+  #head(e, page) {
+    const mail = this.#o.mail(page.placement, e.key)
+    const head = this.#headOf(e)
+    if (!mail) return head
+    const about = head.state === 'ready' && e.whole ? aboutMail(e.whole, mail.time, this.#o.account.me ?? '') : null
+    return { ...head, mail: { n: mail.n, time: mail.time, name: this.#nameOf(e) ?? '', about } }
+  }
+
+  #headOf(e) {
     const not = this.#notIn(e)
     if (not) return { state: not.why === 'waiting' && !not.title ? 'loading' : 'none', notice: not.title ? { title: not.title, text: not.text, again: false } : null }
     const { state, problem } = this.#o.account.status()
@@ -348,7 +392,7 @@ export class Issues {
   }
 
   #tell(e) {
-    this.#post(e, { head: this.#head(e) })
+    for (const { page } of this.#pagesOf(e)) page.post({ head: this.#head(e, page) }).catch(() => {})
   }
 
   #label(e) {
@@ -356,7 +400,8 @@ export class Issues {
     const pages = this.#pagesOf(e)
     for (const { page } of pages) {
       const drawn = pages.some((p) => p.page.placement === page.placement && p.shows)
-      this.#o.label(page.placement, { read: item?.read ?? true, busy: e.marking, off: !item || !drawn, gone: !this.address(e.key) })
+      const mail = this.#o.mail(page.placement, e.key)
+      this.#o.label(page.placement, { read: isRead(item, mail), busy: e.marking, off: !(item || mail) || !drawn, gone: !this.address(e.key) })
     }
   }
 
@@ -378,6 +423,9 @@ export class Issues {
     })
   }
 }
+
+/** Whether both are read, the issue and the mail its view was opened for. After a stop nobody knows of the mail. */
+const isRead = (item, mail) => (item ? item.read && mail?.read !== false : !mail || mail.read === true)
 
 /** As the settings page says it, with where that page is. */
 function wordsFor(why) {

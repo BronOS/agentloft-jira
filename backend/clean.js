@@ -1,7 +1,7 @@
 // Text of strangers as one clean line, and the limits of the feed (docs/plugins/inbox-feed.md in agentloft).
 
 /** In UTF-16 units. */
-export const MAX = { rev: 100, title: 300, preview: 400, name: 120, place: 120, label: 40, labels: 8, text: 200 }
+export const MAX = { rev: 100, title: 300, preview: 400, name: 120, place: 120, label: 40, labels: 8, key: 64, text: 200 }
 
 /** Without what draws nothing: control and format characters (direction marks, zero-width spaces), but for the joiners between letters or emoji. */
 export const visible = (text) =>

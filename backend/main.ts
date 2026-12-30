@@ -3,12 +3,14 @@
 // reads. atlassian.js is the only file that knows the network.
 
 import { AgentloftError, definePlugin } from 'agentloft:plugin'
-import type { ActionTarget, BlobRef, Ctx, ErrorCode, From, Json, PlacementId, ProjectId, ViewHandle, ViewHost, ViewInstance } from 'agentloft:plugin'
+import type { ActionTarget, BlobRef, Ctx, ErrorCode, From, Json, PlacementId, PluginId, ProjectId, ViewHandle, ViewHost, ViewInstance } from 'agentloft:plugin'
 import { Account } from './account.js'
-import { cut } from './clean.js'
+import { clean, cut } from './clean.js'
 import { isId } from './http.js'
 import { isKey, Issues, keyOf } from './issues.js'
 import { Time } from './limit.js'
+import { isName, mailOf, Mails } from './mails.js'
+import { Names } from './names.js'
 import { Source } from './source.js'
 import { TOKENS } from './words.js'
 
@@ -17,18 +19,30 @@ const ISSUE = 'issue'
 const FEED = 'inbox-feed'
 /** In the storage: whose issues the titles of the views are of. */
 const TITLES = 'titles'
+/** A mark may have to wait for a place in the quota of the mail's service. */
+const MARK_MS = 60_000
 
 let stop: (() => void) | undefined
+
+const titleOf = (key: string, title: string) => cut(`${key} ${title}`.trim(), 80)
 
 export default definePlugin({
   async activate(ctx: Ctx) {
     let pages: readonly ViewInstance[] = []
     const time = new Time()
+    const mails = new Mails(ctx.storage.app)
+    const names = new Names(ctx.storage.app)
+    await names.load()
+    await mails.load(await ctx.views.list({ view: ISSUE }).catch(() => []))
     const refusal = (code: string, message: string, more?: object) => new AgentloftError(code as ErrorCode, message, more)
     const account: Account = new Account({
       settings: ctx.settings,
       time,
       changed: (what: { settings: boolean }) => {
+        if (what.settings) {
+          names.for(account.owner)
+          mails.for(account.owner)
+        }
         source.accountChanged(what)
         if (!what.settings) return issues.problemChanged()
         issues.accountChanged()
@@ -45,6 +59,15 @@ export default definePlugin({
         // Its view may be closed by now.
         ctx.actions.update('read', { target, label: read ? 'Mark unread' : 'Mark read', busy, disabled: off }).catch(() => {})
         ctx.actions.update('web', { target, disabled: gone }).catch(() => {})
+      },
+      mail: (placement: number, key: string) => mails.of(placement, key),
+      numberOf: (name: string) => names.number(name),
+      numbered: (key: string, { id, key: name, title }: { id: string; key: string; title: string }) => {
+        const [, called = ''] = key.split('/')
+        names.put(id, called, called)
+        names.put(id, called, name)
+        // Until now the key was all there was to call it.
+        void ctx.views.list({ view: ISSUE }).then((all) => Promise.all(all.filter((v) => v.key === key).map((v) => v.setTitle(titleOf(name, title))))).catch(() => {})
       },
     })
     const source: Source = new Source({
@@ -99,35 +122,99 @@ export default definePlugin({
       return { account: status() }
     })
 
-    /** Opens an issue of the list in its view, or finds that view. For a click handed on, so nothing is waited for before. */
-    const open = async (args: Json, from: From): Promise<null> => {
-      const { id, where, agent } = (args ?? {}) as Record<string, unknown>
-      if (typeof id !== 'string' || (where !== 'overlay' && where !== 'tab') || (agent !== undefined && agent !== null && typeof agent !== 'string')) {
-        throw refusal('badParams', 'open takes an item’s id, where (overlay or tab) and an agent or null')
-      }
-      const item = isId(id) ? source.item(id) : undefined
-      const key = keyOf(account.owner, id)
-      if (!item || !key) throw refusal('notFound', 'It is no longer in the list.')
+    type Mail = NonNullable<ReturnType<typeof mailOf>>
+    const isHow = (where: unknown, agent: unknown) => (where === 'overlay' || where === 'tab') && (agent === undefined || agent === null || typeof agent === 'string')
+    /** Opens a view, or finds the one there is. For a click handed on, so nothing is waited for before. `mail`: what it is opened for. */
+    const show = async (key: string, title: string, mail: Mail | null, { where, agent }: { where?: unknown; agent?: unknown }, from: From): Promise<null> => {
       const options = {
         view: ISSUE,
         host: where as ViewHost,
         // With the account in it: another Jira's issue of the same number is another view.
         key,
-        title: cut(`${item.key} ${item.title}`.trim(), 80),
+        title,
         focus: 'take' as const,
         project: from.project,
       }
       const plainly = () => ctx.views.open(options)
       const view = await (agent
-        ? ctx.views.open({ ...options, sendTo: { newTab: { agent } } }).catch((e) => {
+        ? ctx.views.open({ ...options, sendTo: { newTab: { agent: agent as string } } }).catch((e) => {
           // Not offered in this project: the person picks one at Send. What is about the view itself fails once more.
           if (e?.code !== 'refused' && e?.code !== 'badParams' && e?.code !== 'notFound') throw e
           return plainly()
         })
         : plainly())
+      mails.put(view.placement, key, mail)
       issues.open(key)
+      issues.mailChanged(key)
       // One that was there may have lost it, or have another summary by now.
-      view.setTitle(options.title).catch(() => {})
+      view.setTitle(title).catch(() => {})
+      return null
+    }
+    /** Opens an issue of the list. */
+    const open = async (args: Json, from: From): Promise<null> => {
+      const { id, ...how } = (args ?? {}) as Record<string, unknown>
+      if (typeof id !== 'string' || !isHow(how.where, how.agent)) throw refusal('badParams', 'open takes an item’s id, where (overlay or tab) and an agent or null')
+      const item = isId(id) ? source.item(id) : undefined
+      const called = names.called(id)
+      const key = keyOf(account.owner, called)
+      if (!item || !key) throw refusal('notFound', 'It is no longer in the list.')
+      names.put(id, called, item.key)
+      return await show(key, titleOf(item.key, item.title), null, how, from)
+    }
+    /** Opens the issue that a mail of Jira's names, whether or not it is in the list: Jira is asked for it when its view is there. */
+    const openFor = async (args: Json, from: From): Promise<null> => {
+      const { key: name, mail: given, ...how } = (args ?? {}) as Record<string, unknown>
+      const mail = mailOf(given)
+      if (!isName(name) || !mail || !isHow(how.where, how.agent)) throw refusal('badParams', 'openFor takes an issue’s key, a mail, where (overlay or tab) and an agent or null')
+      const known = source.named(name)
+      const id = known?.id ?? names.number(name as string)
+      const called = id === undefined ? name as string : names.called(id)
+      const key = keyOf(account.owner, called)
+      if (!source.mailsFrom || !key) throw refusal('refused', 'Jira is not set up, or does not take the token.')
+      if (id !== undefined) names.put(id, called, name as string)
+      return await show(key, known ? titleOf(known.key, known.title) : name as string, mail, how, from)
+    }
+    /** Marks the mail a view was opened for along with the issue. Nobody waits for it: its service may take a minute. */
+    const markMail = async ({ placement, key = '', project }: ViewHandle, read: boolean) => {
+      const mail = mails.of(placement, key)
+      // `null`: it has no read marks.
+      if (!mail || mail.read === null) return
+      const before = mail.read
+      mail.read = read
+      issues.mailChanged(key)
+      let refused: string | undefined
+      try {
+        const said = await ctx.services.use(FEED, { to: mail.source as PluginId, project }).setRead!({ ids: [mail.id], read }, { timeoutMs: MARK_MS }) as { refused?: { text?: unknown }[] } | null
+        const [no] = Array.isArray(said?.refused) ? said.refused : []
+        if (no) refused = clean(no.text, 200) || 'Its source did not take the mark.'
+      } catch {
+        refused = 'Its source could not be asked. Try once more.'
+      }
+      if (refused === undefined) return
+      if (mail.read === read) mail.read = before
+      issues.mailChanged(key, { read, refused })
+    }
+    /** Hands the person's press on Mail to the mail's source, and lets this view go once the mail is there. Answers why it is not, in a line. */
+    const toMail = async (page: ViewInstance, key: string): Promise<Json> => {
+      const view = (await ctx.views.list({ view: ISSUE, project: page.from.project })).find((v) => v.placement === page.placement)
+      const mail = view && mails.of(view.placement, key)
+      const about = issues.nameOf(key)
+      if (!mail) return { failed: 'The mail is not known any more. Open it from Inbox.' }
+      const source = ctx.services.use(FEED, { to: mail.source as PluginId, project: view.project })
+      const args = { id: mail.id, where: view.host, agent: null, ...(about ? { about: { source: ctx.plugin.id, ...about } } : {}) }
+      try {
+        await source.open!(args, { hand: true }).catch((e) => {
+          // The press was too old, and the source not asked: it opens, but not by itself in front.
+          if (e?.reason !== 'noClick') throw e
+          return source.open!(args)
+        })
+      } catch (e) {
+        const { code, reason = code } = e as { code?: string; reason?: string }
+        if (reason === 'notFound') return { failed: 'The mail is no longer there.' }
+        if (reason === 'noProvider') return { failed: 'The plugin that has the mail is off here.' }
+        return { failed: 'The mail could not be opened. Try once more.' }
+      }
+      await view.close().catch(() => {})
       return null
     }
     /** The view a button of its header was pressed on. */
@@ -147,6 +234,7 @@ export default definePlugin({
       }
       const key = issues.shownBy(page.instance)
       if (!key) return null
+      if (m.do === 'mail') return await toMail(page, key)
       if (m.do === 'body') return issues.body(key, m.part) as Json
       if (m.do === 'drawn') issues.drawn(page.instance, m.version)
       else if (m.do === 'again') issues.again(key)
@@ -161,6 +249,8 @@ export default definePlugin({
       const view = await viewAt(target, from)
       if (!view?.key) return
       const read = await issues.mark(view.key, { placement: view.placement, client: from.client })
+      if (read === null) return
+      void markMail(view, read)
       // Read is done with, as in the list. In a tab it stays: there the person closes what they are done with.
       if (read && view.host === 'overlay') await view.close()
     })
@@ -176,6 +266,7 @@ export default definePlugin({
       setRead: mine(async (args: Json) => (await source.setRead(args)) as Json),
       content: mine(async (args: Json) => (await source.content(args)) as Json),
       open: mine(open),
+      openFor: mine(openFor),
     })
 
     await ctx.views.watch(VIEW, (list) => {

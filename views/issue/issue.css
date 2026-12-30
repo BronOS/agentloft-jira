@@ -13,6 +13,14 @@ body { container: page / inline-size; display: flex; flex-direction: column; hei
   --purple: light-dark(#ece4fb, #392c58); --purple-ink: light-dark(#5a35a6, #d0bbff); }
 [hidden] { display: none !important; }
 
+/* The switch between the issue and the mail it was opened for: it stays while the columns below scroll. */
+#both { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 28px 8px 40px; border-bottom: 1px solid var(--al-border); background: var(--al-bg); font-size: var(--al-text-m); line-height: 1.4; user-select: none; }
+#both label { white-space: nowrap; cursor: pointer; }
+/* The half that is chosen does nothing. */
+#both label:has(:checked) { cursor: default; }
+#said { min-width: 0; color: var(--al-fg-muted); overflow-wrap: anywhere; }
+#said time { font-size: inherit; }
+
 #told { flex: none; display: flow-root; padding: 0 28px 0 40px; }
 #notice { max-width: 72ch; margin-top: 14px; }
 #waiting { margin: 22px 0; max-width: 72ch; color: var(--al-fg-muted); }

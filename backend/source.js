@@ -9,6 +9,7 @@ import { background, Latch, MINUTE } from './limit.js'
 import { Feed } from './feed.js'
 import { isId, JiraError } from './http.js'
 import { Keep } from './keep.js'
+import { feedTime } from './mails.js'
 import { Marks } from './marks.js'
 import { isKept, itemOf, keptOf, lastReadOf, seenOf, timeOf } from './model.js'
 import { partsOf } from './document.js'
@@ -38,6 +39,8 @@ const AGAIN_MAX_MS = 60 * MINUTE
 /** A sign-in that is not taken is tried again by itself, in case it was Jira's fault. */
 const REFUSED_MS = 30 * MINUTE
 const MOST_IDS = 100
+/** Why Jira cannot be asked for a while: it still can show an issue after that. */
+const A_WHILE = ['network', 'wait', 'odd']
 const TEXTS_A_MINUTE = 20
 /** While one text is fetched another caller may come back after this. */
 const TEXT_AGAIN_MS = 2_000
@@ -77,6 +80,8 @@ export class Source {
   #reading = new Map()
   #soon = null
   #texts = []
+  /** What `describe` said last of the mails. */
+  #tracked = null
   #texting = false
   #latch
   #feed
@@ -159,13 +164,22 @@ export class Source {
 
   // The feed's methods
 
+  /** The address Jira sends this site's mails from, for as long as an issue can be opened for one; null when not. */
+  get mailsFrom() {
+    const { site, owner } = this.#o.account
+    const { problem } = this
+    return site && owner && (!problem || A_WHILE.includes(problem.why)) ? `jira@${site}` : null
+  }
+
   describe() {
+    const { mailsFrom } = this
     const { days, mentions, fullText } = this.#settings
     return {
       name: 'Jira',
       scope: `Issues you are assigned to, reported or watch${mentions ? ', and where you are mentioned' : ''}, last ${days} days`,
       gives: 'items',
-      can: ['open', 'setRead', ...(fullText ? ['content'] : [])],
+      can: ['open', 'setRead', ...(fullText ? ['content'] : []), ...(mailsFrom ? ['openFor'] : [])],
+      ...(mailsFrom ? { mailsFrom: [mailsFrom] } : {}),
     }
   }
 
@@ -176,16 +190,19 @@ export class Source {
   }
 
   async setRead(args) {
-    const { ids, read } = args ?? {}
+    const { ids, read, until } = args ?? {}
     if (!Array.isArray(ids) || !ids.length || ids.length > MOST_IDS || !ids.every((i) => typeof i === 'string')) {
       throw this.#o.refusal('badParams', `ids are 1 to ${MOST_IDS} ids of items`)
     }
     if (typeof read !== 'boolean') throw this.#o.refusal('badParams', 'read is true or false')
+    const end = until === undefined || until === null ? Infinity : feedTime(until)
+    if (end === null) throw this.#o.refusal('badParams', 'until is a time in UTC')
     const refused = []
     const marks = new Map()
     for (const id of new Set(ids)) {
       const news = this.#box.get(id)?.news
-      if (news) marks.set(id, read ? { at: news.at, when: this.#o.time.now() } : { at: news.at - 1, unread: true })
+      if (news?.at > end) refused.push({ id, reason: 'news', text: 'Something newer happened in it.' })
+      else if (news) marks.set(id, read ? { at: news.at, when: this.#o.time.now() } : { at: news.at - 1, unread: true })
       else refused.push({ id, reason: 'notFound', text: 'It is not in the list any more.' })
     }
     if (!marks.size) return { done: [], refused }
@@ -244,6 +261,21 @@ export class Source {
     const item = kept && this.#itemOf(kept)
     const mark = this.#marks.of(id)
     return item ? { key: kept.key, title: kept.title, rev: item.rev, read: item.read, seen: seenOf(kept, mark, this.#marks.since), last: lastReadOf(kept, mark) } : undefined
+  }
+
+  /** What is known of the issue a key names, with news or without: { id, key, title }; undefined when it is not among those of the list. */
+  named(name) {
+    const kept = [...this.#box.values()].find((k) => k.key === name)
+    return kept && { id: kept.id, key: kept.key, title: kept.title }
+  }
+
+  /** The number of the issue a key names: Jira says it, for the key may be one from before it moved. */
+  async numberOf(name, { signal } = {}) {
+    const known = this.named(name)
+    if (known) return known.id
+    const issue = await this.#o.account.ask('number', { name }, { kind: 'text', signal })
+    if (!isId(issue?.id)) throw new JiraError('bad', 'Jira’s answer is no issue.')
+    return issue.id
   }
 
   /**
@@ -319,6 +351,11 @@ export class Source {
 
   #stands() {
     this.#feed.tell(this.#state())
+    const { mailsFrom } = this
+    if (mailsFrom !== this.#tracked) {
+      this.#tracked = mailsFrom
+      this.#feed.sync()
+    }
     this.#o.changed()
   }
 

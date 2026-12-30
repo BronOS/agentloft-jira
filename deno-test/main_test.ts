@@ -5,6 +5,7 @@
 import plugin from '../backend/main.ts'
 import * as standIn from '../backend/atlassian.js'
 import { harbor } from '../testkit/jira/harbor.js'
+import { issue, LENA } from '../testkit/jira/issues.js'
 
 function assertEquals(got: unknown, want: unknown) {
   const [a, b] = [JSON.stringify(got), JSON.stringify(want)]
@@ -25,6 +26,8 @@ const OWNER = { principal: { kind: 'device' }, client: 7, project: 'p1' }
 const INBOX = { principal: { kind: 'plugin', plugin: 'bronos.inbox' }, client: 7, project: 'p1' }
 const GUEST = { principal: { kind: 'guest' }, client: 9, project: 'p1' }
 
+const MAIL = { source: 'bronos.gmail', id: 'm1', time: new Date(Date.now() - 44 * 60_000).toISOString(), read: false }
+
 /** A ctx that keeps its handlers, so a test can play the pages and the host. `kept`: the storage of an earlier run. */
 async function started({ values = { site: SITE, email: 'sam@harbor.example' }, token = 'ATATT-CLASSIC', kept = new Map<string, unknown>(), views = [] as View[] }: { values?: object; token?: string | null; kept?: Map<string, unknown>; views?: View[] } = {}) {
   ;(globalThis as Any).JIRA = harbor(Date.now())
@@ -38,8 +41,12 @@ async function started({ values = { site: SITE, email: 'sam@harbor.example' }, t
   let settings: Record<string, unknown> = { days: '14', minutes: 3, mentions: true, fullText: true, ...values }
   let secret = token
   let agents = true
+  /** What was asked of the mail's source, and what it answers. */
+  const mails: Any[] = []
+  let answer: Handler = () => null
   const says = (v: View) => ({ setTitle: (t: string) => ((v.title = t), Promise.resolve()), setMeta: (m: string | null) => ((v.meta = m), Promise.resolve()) })
   const ctx = {
+    plugin: { id: 'bronos.jira' },
     storage: {
       app: {
         get: (k: string) => Promise.resolve(kept.has(k) ? { value: structuredClone(kept.get(k)), revision: 1 } : null),
@@ -50,6 +57,12 @@ async function started({ values = { site: SITE, email: 'sam@harbor.example' }, t
     },
     services: {
       provide: (name: string, impl: Record<string, Handler>) => ((service = impl), assertEquals(name, 'inbox-feed'), reg),
+      use: (name: string, { to, project }: { to: string; project: string }) => new Proxy({}, {
+        get: (_, method) => async (args: Any, o: Any) => {
+          mails.push({ name, to, project, method, args, ...(o?.hand ? { hand: true } : {}) })
+          return await answer(method, args, o)
+        },
+      }),
       emit: (_: string, event: string, _data: unknown, { project }: { project: string }) => (events.push({ project, event }), Promise.resolve()),
     },
     projects: { watch: (h: Handler) => (h([{ id: 'p1' }, { id: 'p2' }]), Promise.resolve(reg)) },
@@ -61,11 +74,13 @@ async function started({ values = { site: SITE, email: 'sam@harbor.example' }, t
     views: {
       open: (options: Record<string, unknown>) => {
         if (!agents && options.sendTo) return Promise.reject(Object.assign(new Error('no such agent'), { code: 'refused' }))
-        const v: View = { options, placement: views.length + 1 }
-        views.push(v)
+        // As the host does: with the same key there is one view.
+        const there = views.find((v) => !v.closed && v.options.key === options.key && v.options.host === options.host)
+        const v: View = there ?? { options, placement: views.length + 1, title: options.title as string }
+        if (!there) views.push(v)
         return Promise.resolve({ placement: v.placement, ...says(v) })
       },
-      list: () => Promise.resolve(views.filter((v) => !v.closed).map((v) => ({ placement: v.placement, key: v.options.key, host: v.options.host, ...says(v), close: () => ((v.closed = true), Promise.resolve()) }))),
+      list: () => Promise.resolve(views.filter((v) => !v.closed).map((v) => ({ placement: v.placement, key: v.options.key, host: v.options.host, project: v.options.project, ...says(v), close: () => ((v.closed = true), Promise.resolve()) }))),
       onItemText: (view: string, h: Handler) => ((on[`text ${view}`] = h), reg),
       onMessage: (view: string, h: Handler) => ((on[view] = h), reg),
       watch: (view: string, h: Handler) => (h(view === 'account' ? [{ post: (m: unknown) => (posted.push(m), Promise.resolve()) }] : []), Promise.resolve(reg)),
@@ -73,7 +88,8 @@ async function started({ values = { site: SITE, email: 'sam@harbor.example' }, t
   }
   await plugin.activate(ctx as Any)
   return {
-    links, logged, events, posted, views, kept,
+    links, logged, events, posted, views, kept, mails,
+    answers: (h: Handler) => (answer = h),
     page: (m: unknown, from: object = OWNER) => Promise.resolve().then(() => on.account!(m, { from })),
     issue: (m: unknown, from: object = OWNER, at: object = { instance: 'w1', placement: 1 }) => Promise.resolve().then(() => on.issue!(m, { from, post: () => Promise.resolve(), ...at })),
     press: (id: string, view: number, from: object = OWNER) => on[`action ${id}`]!({ view }, from),
@@ -141,7 +157,7 @@ Deno.test('a source as Inbox knows it: what it can, the list, a mark, an issue o
 Deno.test('a guest gets nothing, through whichever door', stopped(async (p) => {
   await listed(p)
   for (const from of [GUEST, { ...INBOX, guest: 'g1' }]) {
-    for (const [method, args] of [['describe'], ['snapshot'], ['setRead', { ids: ['10212'], read: true }], ['content', { id: '10212' }], ['open', { id: '10212', where: 'tab' }]] as const) await refused(p.call(method, args, from), 'refused')
+    for (const [method, args] of [['describe'], ['snapshot'], ['setRead', { ids: ['10212'], read: true }], ['content', { id: '10212' }], ['open', { id: '10212', where: 'tab' }], ['openFor', { key: 'HARB-212', mail: MAIL, where: 'tab' }]] as const) await refused(p.call(method, args, from), 'refused')
     await refused(p.page({ do: 'look' }, from), 'refused')
     await refused(p.issue({ do: 'hello', issue: '10212' }, from), 'refused')
     await refused(p.text('10212', from), 'refused')
@@ -189,3 +205,86 @@ Deno.test('another account: the titles of the open issues are gone; the same one
     assertEquals(e?.message, 'This issue is from another Jira')
   }, { kept, views })()
 })
+
+const ready = async (p: Awaited<ReturnType<typeof started>>, placement: number) => {
+  const at = { instance: `w${placement}`, placement }
+  let head: Any
+  await until('it is read', async () => (head = await p.issue({ do: 'hello' }, OWNER, at)).state === 'ready')
+  await p.issue({ do: 'drawn', version: head.version }, OWNER, at)
+  return { head, at }
+}
+
+Deno.test('a mail opens as its issue: at once, once however it is opened, and back to the mail with the click', stopped(async (p) => {
+  await listed(p)
+  await p.call('openFor', { key: 'HARB-212', mail: MAIL, where: 'overlay', agent: 'claude' })
+  const [view] = p.views
+  assertEquals([/\/10212$/.test(view!.options.key as string), view!.title, view!.options.focus, view!.options.sendTo], [true, 'HARB-212 Checkout retries answer twice', 'take', { newTab: { agent: 'claude' } }])
+  const { head, at } = await ready(p, 1)
+  assertEquals([head.mail.name, head.mail.about.by, head.mail.about.act], ['HARB-212', 'Marek Novak', 'commented'])
+  // Refused: it stays, and says why.
+  for (const [e, line] of [[{ reason: 'notFound' }, /no longer there/], [{ reason: 'noProvider' }, /is off/], [{ code: 'failed' }, /could not be opened/]] as const) {
+    p.answers(() => Promise.reject(Object.assign(new Error('x'), e)))
+    const said = await p.issue({ do: 'mail' }, OWNER, at)
+    if (!line.test(said.failed)) throw new Error(said.failed)
+  }
+  assertEquals(view!.closed, undefined)
+  // A press that was too old opens it all the same.
+  p.mails.length = 0
+  p.answers((_: string, __: Any, o: Any) => o?.hand ? Promise.reject(Object.assign(new Error('x'), { reason: 'noClick' })) : null)
+  assertEquals(await p.issue({ do: 'mail' }, OWNER, at), null)
+  const asked = { name: 'inbox-feed', to: 'bronos.gmail', project: 'p1', method: 'open', args: { id: 'm1', where: 'overlay', agent: null, about: { source: 'bronos.jira', key: 'HARB-212', id: '10212' } } }
+  assertEquals([p.mails, view!.closed], [[{ ...asked, hand: true }, asked], true])
+  for (const bad of [{}, { key: 'harb-1', mail: MAIL, where: 'tab' }, { key: 'HARB-212', where: 'tab' }, { key: 'HARB-212', mail: { ...MAIL, time: 'x' }, where: 'tab' }, { key: 'HARB-212', mail: MAIL, where: 'panel' }]) await refused(p.call('openFor', bad), 'badParams')
+  // From its own row there is no switch, also in the view that was opened for the mail.
+  await p.call('openFor', { key: 'HARB-212', mail: MAIL, where: 'tab' })
+  await p.call('open', { id: '10212', where: 'tab' })
+  assertEquals([p.views.length, (await ready(p, 2)).head.mail], [2, undefined])
+  await p.save({ site: '' })
+  await refused(p.call('openFor', { key: 'HARB-212', mail: MAIL, where: 'tab' }), 'refused')
+}))
+
+Deno.test('an issue that is in no list: called by its key until Jira says more, and one view from then on, also after a stop', async () => {
+  const kept = new Map<string, unknown>()
+  const views: View[] = []
+  const more = () => (globalThis as Any).JIRA.issues.push(issue(Date.now(), 300, { summary: 'Boxes for the glass', assignee: LENA }))
+  await stopped(async (p) => {
+    await listed(p)
+    more()
+    await p.call('openFor', { key: 'HARB-300', mail: MAIL, where: 'tab' })
+    assertEquals([/\/HARB-300$/.test(views[0]!.options.key as string), views[0]!.title], [true, 'HARB-300'])
+    const { head, at } = await ready(p, 1)
+    assertEquals([head.mail.about, head.title], [null, 'Boxes for the glass'])
+    await until('it has its name', () => views[0]!.title === 'HARB-300 Boxes for the glass')
+    await p.call('openFor', { key: 'HARB-300', mail: MAIL, where: 'tab' })
+    assertEquals(views.length, 1)
+    await p.issue({ do: 'mail' }, OWNER, at)
+    assertEquals(p.mails[0].args.about, { source: 'bronos.jira', key: 'HARB-300' })
+    views[0]!.closed = false
+  }, { kept, views })()
+  await stopped(async (p) => {
+    await listed(p)
+    more()
+    assertEquals((await ready(p, 1)).head.mail.time, MAIL.time)
+    // No word of a mail is kept.
+    assertEquals((kept.get('mails') as unknown[][])[0]!.slice(2, 5), ['bronos.gmail', 'm1', MAIL.time])
+  }, { kept, views })()
+})
+
+Deno.test('Mark read marks the mail too, without waiting for it; what its source refuses is on the page', stopped(async (p) => {
+  await listed(p)
+  await p.call('openFor', { key: 'HARB-212', mail: MAIL, where: 'tab' })
+  const { at } = await ready(p, 1)
+  const said = async () => (await p.issue({ do: 'hello' }, OWNER, at)).notice
+  let go = (_: unknown) => {}
+  p.answers(() => new Promise((y) => (go = y)))
+  await p.press('read', 1)
+  assertEquals([p.mails.map(({ to, method, args }) => [to, method, args]), (await p.call('snapshot')).items.find((i: Any) => i.id === '10212').read], [[['bronos.gmail', 'setRead', { ids: ['m1'], read: true }]], true])
+  go({ done: [], refused: [{ id: 'm1', reason: 'busy', text: 'Gmail asks to wait.' }] })
+  await until('it is said', async () => (await said())?.text === 'Gmail asks to wait.')
+  await ready(p, 1)
+  p.answers(() => ({ done: ['m1'], refused: [] }))
+  await p.press('read', 1)
+  await p.press('read', 1)
+  assertEquals(p.mails.map(({ args }) => args.read), [true, true, false])
+  assertEquals((await p.call('snapshot')).items.find((i: Any) => i.id === '10212').read, false)
+}))
