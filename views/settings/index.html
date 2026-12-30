@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Account</title>
+    <link rel="stylesheet" href="/sdk/1/al.css" />
+    <link rel="stylesheet" href="settings.css" />
+    <script type="module" src="settings.js"></script>
+  </head>
+  <body>
+    <main id="account" hidden>
+      <div class="problem" role="alert">
+        <div class="al-notice" id="problem" hidden>
+          <div class="al-notice-text">
+            <b id="problem-title"></b>
+            <span id="problem-text"></span>
+            <div class="al-notice-actions"><button type="button" class="al-small" id="tokens">Open API tokens at Atlassian</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="al-set-row">
+        <div class="al-set-text" role="status">
+          <span class="al-set-label" id="who"></span>
+          <small id="what"></small>
+        </div>
+        <div class="al-set-control"><button type="button" id="test">Test</button></div>
+      </div>
+      <p class="note">What you have read is kept on this computer: Jira has no such mark. This plugin only reads, and nothing changes in Jira.</p>
+      <!-- The names on Atlassian's page, as its help had them in December 2026:
+           https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/. Nobody has followed the steps
+           with a real account yet: only Atlassian can show that its page still looks so. -->
+      <details id="steps">
+        <summary>How to connect your Jira</summary>
+        <ol>
+          <li>
+            <b>Save your Jira’s address and your email</b> in Settings, above on this page. Open Jira in your browser: the address is what
+            stands between https:// and the next slash, such as yourteam.atlassian.net. agentloft asks whether the plugin may connect there.
+          </li>
+          <li>
+            <b>Make a token at Atlassian.</b> Choose “Create API token with scopes”, give it a name, such as agentloft, and the day it expires: a
+            year from now at most. Atlassian may send you a code by email first.
+            <a href="https://id.atlassian.com/manage-profile/security/api-tokens">API tokens</a>
+          </li>
+          <li>
+            <b>Let it read Jira, and nothing else.</b> Choose Jira as the app, then these two scopes: read:jira-work and read:jira-user. Press
+            Create.
+          </li>
+          <li>
+            <b>Save the token.</b> Press “Copy to clipboard” there, paste it into API token, above on this page, and press Save. Atlassian shows
+            a token only once.
+          </li>
+          <li><b>Press Test</b>, here. It says whose Jira it is.</li>
+        </ol>
+        <p>
+          A token without scopes works too, but it can do anything you can do in Jira. When a token expires, Inbox says so: make another one
+          and save it in the same place.
+        </p>
+      </details>
+    </main>
+    <p id="off" class="off" hidden></p>
+  </body>
+</html>

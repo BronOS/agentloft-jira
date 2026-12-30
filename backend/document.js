@@ -1,0 +1,172 @@
+// An issue as the page shows it, as an agent gets it, and as a program that sorts does. All three come from the same trees (adf.js), so
+// they say the same.
+
+import { textOf, treeOf } from './adf.js'
+import { clean, cut } from './clean.js'
+import { eventsOf, personOf, timeOf } from './model.js'
+
+/** One message to the page is 1 MiB at most. */
+const MAX_BODY = 900_000
+const MAX_FILES = 200
+/** agentloft gives an agent 40 KiB of an item, and what is over is cut at the end, where the newest is. */
+const ITEM_BYTES = 38 * 1024
+/** Of the feed's `content`. */
+const PART = 10_000
+const PARTS = 50_000
+
+const bytes = (text) => new TextEncoder().encode(text).length
+const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
+const listOf = (v) => (Array.isArray(v) ? v.filter(isObject) : [])
+const isoOf = (at) => (at ? new Date(at).toISOString() : null)
+/** Jira's three kinds of status have a colour each. */
+const COLOURS = { new: 'neutral', indeterminate: 'blue', done: 'green' }
+
+function filesOf(issue) {
+  return listOf(issue.fields.attachment)
+    .filter((a) => /^\d{1,19}$/.test(a.id))
+    .map((a) => ({
+      id: String(a.id),
+      name: clean(a.filename, 200) || 'Unnamed file',
+      size: Number.isFinite(a.size) && a.size >= 0 ? a.size : null,
+      picture: /^image\/(png|jpe?g|gif|webp)$/i.test(a.mimeType),
+      at: timeOf(a.created),
+    }))
+}
+
+/** A text's tree, no longer than one message to the page may be. */
+function bodyOf(doc, o) {
+  const { tree, cut: isCut } = treeOf(doc, o)
+  if (bytes(JSON.stringify(tree)) <= MAX_BODY) return { tree, cut: isCut }
+  return { tree: [{ t: 'p', c: [cut(textOf(tree), 200_000)] }], cut: true }
+}
+
+/**
+ * The document of an issue.
+ * @param {{ issue: any, comments: any[], left: number }} whole
+ * @param {{ me: string | null, base?: string, seen?: number }} o `seen`: what somebody else did after it is new
+ */
+export function documentOf({ issue, comments, left }, { me, base, seen = Infinity }) {
+  const f = isObject(issue.fields) ? issue.fields : {}
+  const files = filesOf(issue)
+  const inText = new Set()
+  /** A text names a picture by its file name alone. Of two with one name it is the newest that was there when the text was written. */
+  const pictureAt = (at) => (name) => {
+    const same = files.filter((x) => x.picture && x.name === name).sort((a, b) => b.at - a.at)
+    const found = same.find((x) => x.at <= at + 60_000) ?? same.at(-1)
+    if (found) inText.add(found.id)
+    return found ? { p: found.id } : null
+  }
+  const body = (doc, at) => bodyOf(doc, { me: me ?? undefined, base, picture: pictureAt(at) })
+  const news = (e) => !e.mine && e.at > seen
+  const events = eventsOf(issue, comments, me ?? '')
+  const isNew = new Set(events.filter(news).map((e) => e.id))
+  const said = comments.map((c, i) => {
+    const at = timeOf(c.created)
+    const by = personOf(c.author)
+    const only = clean(c.visibility?.value, 80)
+    return {
+      id: typeof c.id === 'string' && /^\d{1,19}$/.test(c.id) ? c.id : `x${i}`,
+      who: by.name,
+      mine: Boolean(me) && by.id === me,
+      time: isoOf(at),
+      edited: timeOf(c.updated) > at + 60_000,
+      tag: c.jsdPublic === false ? 'Internal note' : only ? `Only for ${only}` : '',
+      isNew: isNew.has(`c${c.id}`),
+      ...body(c.body, timeOf(c.updated) || at),
+    }
+  })
+  const description = body(f.description, timeOf(f.updated) || Infinity)
+  const who = (user) => (isObject(user) ? { name: personOf(user).name, me: Boolean(me) && user.accountId === me } : null)
+  return {
+    id: String(issue.id),
+    key: clean(issue.key, 60),
+    title: clean(f.summary, 300) || 'No summary',
+    project: clean(f.project?.name, 120),
+    type: clean(f.issuetype?.name, 40),
+    status: clean(f.status?.name, 40),
+    colour: Object.hasOwn(COLOURS, f.status?.statusCategory?.key) ? COLOURS[f.status.statusCategory.key] : 'neutral',
+    priority: clean(f.priority?.name, 40),
+    assignee: who(f.assignee),
+    reporter: who(f.reporter),
+    created: isoOf(timeOf(f.created)),
+    description,
+    comments: said,
+    left,
+    /** What else somebody did since: { text, time }. */
+    changes: events.filter((e) => news(e) && !e.comment).slice(-10).map((e) => ({ text: `${e.by} ${e.text}`, time: isoOf(e.at) })),
+    files: files.slice(0, MAX_FILES).map(({ id, name, size, picture }) => ({ id, name, size, picture, inText: inText.has(id) })),
+    more: Math.max(0, files.length - MAX_FILES),
+  }
+}
+
+export function sizeText(size) {
+  if (size === null) return ''
+  if (size < 1024) return `${size} B`
+  return size < 1024 * 1024 ? `${Math.round(size / 1024)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`
+}
+
+const LINE = '-----'
+/** A line of a writer's that looks like one of ours is set apart. */
+const LIKE_OURS = /^(?=[-\u2010-\u2015\u2212\u2500\u2501]{5}|\((?:the rest|it is too long|left out))/gim
+const stamp = (time) => (time ? `, ${time.slice(0, 16).replace('T', ' ')} UTC` : '')
+
+/** What an agent gets with the person's notes: all that the page shows, the oldest comments left out first when it is too long. */
+export function itemText(doc, base) {
+  const text = ({ tree, cut: isCut }, none) => [textOf(tree).replace(LIKE_OURS, '> ') || none, ...(isCut ? ['', '(It is too long to be shown in full. The rest is in Jira.)'] : []), ''].join('\n')
+  const person = (p) => (p ? `${p.name}${p.me ? ' (the person)' : ''}` : 'nobody')
+  const total = doc.comments.length + doc.left
+  const named = doc.files.slice(0, 40).map((f) => `${f.name}${f.size === null ? '' : ` (${sizeText(f.size)})`}`)
+  const others = doc.files.length + doc.more - named.length
+  const head = [
+    `Issue ${doc.key}${doc.type ? `, ${doc.type}` : ''}${doc.project ? `, in ${doc.project}` : ''}`,
+    ...(base ? [`Address: ${base}/browse/${doc.key}`] : []),
+    ...(doc.status ? [`Status: ${doc.status}`] : []),
+    ...(doc.priority ? [`Priority: ${doc.priority}`] : []),
+    `Assigned to: ${person(doc.assignee)}`,
+    `Reported by: ${person(doc.reporter)}`,
+    ...(named.length ? [`Attached, not opened: ${named.join(', ')}${others > 0 ? ` and ${others} more` : ''}`] : []),
+    ...doc.changes.map((c) => `New: ${c.text}${stamp(c.time)}`),
+    '',
+    `${LINE} Description ${LINE}`,
+    text(doc.description, '(It has no description.)'),
+  ].join('\n')
+  const texts = doc.comments.map((c, i) => `${LINE} Comment ${i + 1 + doc.left} of ${total}: ${c.mine ? 'the person, ' : ''}${c.who}${stamp(c.time)}${c.tag ? `, ${c.tag.toLowerCase()}` : ''}${c.isNew ? ', new' : ''} ${LINE}\n${text(c, '(It has no text.)')}`)
+  let gone = doc.left
+  const size = () => bytes(head) + texts.reduce((n, t) => n + bytes(t) + 1, 200)
+  while (texts.length > 1 && size() > ITEM_BYTES) {
+    texts.shift()
+    gone++
+  }
+  const left = gone ? [`(Left out here: the oldest ${gone === 1 ? 'comment' : `${gone} comments`}. They are in Jira.)`, ''] : []
+  const out = [head, ...left, ...texts].join('\n').trim()
+  if (bytes(out) <= ITEM_BYTES) return out
+  // A cut character at the end becomes none.
+  return `${new TextDecoder().decode(new TextEncoder().encode(out).subarray(0, ITEM_BYTES)).replace(/\ufffd$/, '')}\n\n(The rest is left out here: it is too long. It is in Jira.)`
+}
+
+/** The same for a program that sorts: { parts, cut? }, the description first, then the comments. */
+export function partsOf(whole, { me, base }) {
+  const doc = documentOf(whole, { me, base })
+  let isCut = doc.left > 0
+  const part = (time, from, mine, body) => {
+    const text = textOf(body.tree)
+    isCut ||= body.cut || text.length > PART
+    return { ...(time ? { time } : {}), from, mine, text: cut(text, PART) }
+  }
+  const all = [
+    part(doc.created, doc.reporter?.name ?? 'Somebody', Boolean(doc.reporter?.me), doc.description),
+    ...doc.comments.map((c) => part(c.time, c.who, c.mine, c)),
+  ].filter((p) => p.text)
+  const [first, ...rest] = all
+  let room = PARTS - (first?.text.length ?? 0)
+  const kept = []
+  for (const p of rest.reverse()) {
+    room -= p.text.length
+    if (room < 0) {
+      isCut = true
+      break
+    }
+    kept.unshift(p)
+  }
+  return { parts: first ? [first, ...kept] : [], ...(isCut ? { cut: true } : {}) }
+}

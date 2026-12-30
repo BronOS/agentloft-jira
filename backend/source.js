@@ -1,0 +1,443 @@
+// The list: which issues have news for the person, and when Jira is asked. What it answers is the feed of agentloft's Inbox
+// (docs/plugins/inbox-feed.md there).
+//
+// A look is one question whose the token is, one search for the person's issues, and one for issues that changed in the same projects, where
+// they may be mentioned. The search says when each issue changed last, and only one that changed since it was read is read again, a few at
+// a time. When Jira says to wait, nothing is asked until then, and the look goes on by itself.
+
+import { background, Latch, MINUTE } from './limit.js'
+import { Feed } from './feed.js'
+import { isId, JiraError } from './http.js'
+import { Keep } from './keep.js'
+import { Marks } from './marks.js'
+import { isKept, itemOf, keptOf, seenOf, timeOf } from './model.js'
+import { partsOf } from './document.js'
+import { say, whyOf } from './words.js'
+
+const DAY = 86_400_000
+/** The person's issues, and those looked through for mentions; the newest of each. */
+const MOST_OWN = 300
+const MOST_OTHERS = 100
+/** Pages of the search for others, of which some are the person's own. */
+const PAGES_OTHERS = 3
+const PROJECTS = 50
+/** Mentions elsewhere are looked for no further back. */
+const DAYS_OTHERS = 7
+/** The newest comments of an issue that are read. */
+export const MOST_COMMENTS = 300
+/** One that could not be read is tried again after this, then twice as long each time. */
+const AGAIN_MS = MINUTE
+const AGAIN_MAX_MS = 60 * MINUTE
+/** A sign-in that is not taken is tried again by itself, in case it was Jira's fault. */
+const REFUSED_MS = 30 * MINUTE
+const MOST_IDS = 100
+const TEXTS_A_MINUTE = 20
+
+const OWN = '(assignee = currentUser() OR reporter = currentUser() OR watcher = currentUser())'
+const NEWEST = 'ORDER BY updated DESC'
+
+export function settingsOf(values) {
+  const days = ['7', '14', '30'].includes(values?.days) ? Number(values.days) : 14
+  const minutes = Number.isInteger(values?.minutes) ? Math.min(Math.max(values.minutes, 2), 60) : 3
+  return { days, minutes, mentions: values?.mentions !== false, fullText: values?.fullText !== false }
+}
+
+export class Source {
+  #settings = settingsOf()
+  /** By id: what is kept of each issue, also of those without news, so that they are not read again. */
+  #box = new Map()
+  /** Those that could not be read: { updated, tries, due }. */
+  #bad = new Map()
+  /** Whose list and marks are here; `undefined`: nobody's yet. */
+  #owner = undefined
+  /** When Jira last said that the list is right. */
+  #at = null
+  /** Why the last look failed, and when the next one is. */
+  #why = null
+  #until = null
+  #failed = 0
+  #cut = false
+  #texts = []
+  #latch
+  #feed
+  #keep
+  #marks
+  #aside = background()
+  #over = false
+  #o
+
+  /**
+   * @param {{ account: import('./account.js').Account, storage: object, time: import('./limit.js').Time, emit: (project: string, event: string, data: object) => Promise<void>,
+   *   warn: (what: string) => void, changed: () => void, shown: () => void, refusal: (code: string, message: string, more?: object) => Error }} o
+   *   `changed`: how it stands is another; `shown`: the list is
+   */
+  constructor(o) {
+    this.#o = o
+    this.#latch = new Latch(o.time)
+    this.#keep = new Keep({ store: o.storage, time: o.time, warn: o.warn })
+    this.#marks = new Marks({ store: o.storage, time: o.time })
+    this.#feed = new Feed({ emit: o.emit, time: o.time, state: this.#state() })
+  }
+
+  start() {
+    void this.#feed.run()
+    void this.#run()
+  }
+
+  /** What is kept is kept as it changes, so there is nothing to finish. */
+  stop() {
+    this.#over = true
+    this.#latch.wake()
+  }
+
+  settings(values) {
+    const was = this.#settings
+    this.#settings = settingsOf(values)
+    if (JSON.stringify(was) === JSON.stringify(this.#settings)) return
+    // Older news was not looked for: all are read again.
+    if (this.#settings.days > was.days) this.#forgetTimes()
+    this.#publish()
+    // `describe` may answer something else.
+    this.#feed.sync()
+    this.#latch.wake()
+  }
+
+  /** The account says something else. `settings`: it is another Jira, another token, or none. */
+  accountChanged({ settings }) {
+    if (!settings) return this.#stands()
+    const { owner } = this.#o.account
+    if (owner !== undefined && owner !== this.#owner) {
+      this.#box.clear()
+      this.#bad.clear()
+      this.#at = null
+      this.#publish()
+    }
+    this.#why = null
+    this.#failed = 0
+    this.#stands()
+    this.#latch.wake()
+  }
+
+  projects(ids) {
+    this.#feed.on(ids)
+  }
+
+  /** The person asks for a look. */
+  again() {
+    this.#latch.wake()
+  }
+
+  /** What is wrong, for the settings page: the account's own problem comes first. */
+  get problem() {
+    const words = this.#o.account.status().problem ?? say(this.#why)
+    return words && { ...words, ...(words.state === 'error' && this.#until ? { until: this.#until } : {}) }
+  }
+
+  // The feed's methods
+
+  describe() {
+    const { days, mentions, fullText } = this.#settings
+    return {
+      name: 'Jira',
+      scope: `Issues you are assigned to, reported or watch${mentions ? ', and where you are mentioned' : ''}, last ${days} days`,
+      gives: 'items',
+      can: ['open', 'setRead', ...(fullText ? ['content'] : [])],
+    }
+  }
+
+  snapshot(args) {
+    const after = args?.after
+    if (after !== undefined && after !== null && typeof after !== 'string') throw this.#o.refusal('badParams', 'after is what a page gave as next')
+    return this.#feed.page(after)
+  }
+
+  async setRead(args) {
+    const { ids, read } = args ?? {}
+    if (!Array.isArray(ids) || !ids.length || ids.length > MOST_IDS || !ids.every((i) => typeof i === 'string')) {
+      throw this.#o.refusal('badParams', `ids are 1 to ${MOST_IDS} ids of items`)
+    }
+    if (typeof read !== 'boolean') throw this.#o.refusal('badParams', 'read is true or false')
+    const done = []
+    const refused = []
+    await Promise.all(
+      [...new Set(ids)].map(async (id) => {
+        const news = this.#box.get(id)?.news
+        if (!news) return void refused.push({ id, reason: 'notFound', text: 'It is not in the list any more.' })
+        // Shown before it is kept.
+        const undo = this.#marks.put(id, read ? { at: news.at } : { at: news.at - 1, unread: true })
+        this.#publish()
+        try {
+          // Not in the caller's own call: it may give up, and the mark must not.
+          await this.#aside(() => this.#marks.keep())
+          done.push(id)
+        } catch {
+          undo()
+          this.#publish()
+          refused.push({ id, reason: 'refused', text: 'agentloft could not keep the mark. Try once more.' })
+        }
+      }),
+    )
+    return { done, refused }
+  }
+
+  /** What an issue says, for a program that sorts; `null` when it is not there, is another by now, or may not be given. */
+  async content(args) {
+    const { id, rev } = args ?? {}
+    if (typeof id !== 'string' || typeof rev !== 'string') throw this.#o.refusal('badParams', 'id and rev are an item’s')
+    const there = () => this.#settings.fullText && this.#box.get(id)?.news?.id === rev
+    if (!there()) return null
+    const now = this.#o.time.steady()
+    this.#texts = this.#texts.filter((at) => now - at < MINUTE)
+    if (this.#texts.length >= TEXTS_A_MINUTE) {
+      throw this.#o.refusal('limited', `At most ${TEXTS_A_MINUTE} texts a minute.`, { retryMs: Math.ceil(this.#texts[0] + MINUTE - now) })
+    }
+    this.#texts.push(now)
+    let whole
+    try {
+      whole = await this.whole(id)
+    } catch (e) {
+      if (e?.kind === 'notFound' || e?.kind === 'cancelled') return null
+      const reason = { auth: 'signedOut', scope: 'signedOut', busy: 'busy', network: 'offline' }[e?.kind] ?? 'refused'
+      throw this.#o.refusal('unavailable', say(whyOf(e) ?? 'odd').short, { reason, ...(e?.retryMs ? { retryMs: e.retryMs } : {}) })
+    }
+    // Switched off, or something new meanwhile.
+    return there() ? { rev, ...partsOf(whole, { me: this.#o.account.me, base: this.#base() }) } : null
+  }
+
+  // For an opened issue (issues.js)
+
+  /** What the list says of an issue: { key, title, rev, read, seen }; undefined when it is not in it. `seen`: up to when. */
+  item(id) {
+    const kept = this.#box.get(id)
+    const item = kept && this.#itemOf(kept)
+    return item ? { key: kept.key, title: kept.title, rev: item.rev, read: item.read, seen: seenOf(kept, this.#marks.of(id), this.#marks.since) } : undefined
+  }
+
+  /**
+   * An issue with its comments, the oldest first: { issue, comments, left }. `left`: how many older ones are not here. The list hears of
+   * what is new in it.
+   */
+  async whole(id, { signal } = {}) {
+    const { account } = this.#o
+    const owner = this.#owner
+    const how = { kind: 'text', signal }
+    const issue = await account.ask('issue', { issue: id }, how)
+    const { comments, total } = await this.#commentsOf(issue, how, MOST_COMMENTS)
+    if (owner !== undefined && owner === this.#owner && this.#box.has(id)) {
+      this.#take(issue, comments, this.#box.get(id).mentioned)
+      this.#publish()
+      void this.#save()
+    }
+    return { issue, comments, left: Math.max(0, total - comments.length) }
+  }
+
+  attachment(id, how) {
+    return this.#o.account.ask('attachment', { attachment: id }, { kind: 'text', ...how })
+  }
+
+  // Inside
+
+  #base() {
+    const { site } = this.#o.account
+    return site ? `https://${site}` : undefined
+  }
+
+  #from() {
+    return this.#o.time.now() - this.#settings.days * DAY
+  }
+
+  #itemOf(kept) {
+    return itemOf(kept, seenOf(kept, this.#marks.of(kept.id), this.#marks.since), this.#from())
+  }
+
+  #publish() {
+    this.#feed.set([...this.#box.values()].map((k) => this.#itemOf(k)).filter(Boolean))
+    this.#o.shown()
+  }
+
+  #state() {
+    const { problem } = this.#o.account.status()
+    const words = problem ?? say(this.#why)
+    const at = this.#at === null ? null : new Date(this.#at).toISOString()
+    if (words) return { state: words.state, text: words.short, at, why: words.why, ...(words.state === 'error' && this.#until ? { until: this.#until } : {}) }
+    if (this.#at === null) return { state: 'ok', text: 'Your issues are being read for the first time.', at }
+    return { state: 'ok', text: this.#cut ? `Only the ${MOST_OWN} issues that changed last are looked at.` : '', at }
+  }
+
+  #stands() {
+    this.#feed.tell(this.#state())
+    this.#o.changed()
+  }
+
+  #forgetTimes() {
+    for (const [id, k] of this.#box) this.#box.set(id, { ...k, updated: 0 })
+  }
+
+  async #run() {
+    while (!this.#over) {
+      let ms
+      try {
+        ms = await this.#turn()
+      } catch {
+        // Only the storage: the marks could not be read, and without them all would be new.
+        ms = 10_000
+      }
+      // A wait may end early: who waits looks at the clock.
+      for (const end = this.#o.time.steady() + ms; !this.#over; ) {
+        const left = end - this.#o.time.steady()
+        if (left <= 0 || (await this.#latch.wait(left))) break
+      }
+    }
+  }
+
+  /** One look, or what comes before it. Answers how long until the next. */
+  async #turn() {
+    // Whatever it was woken for before now, this turn is it.
+    this.#latch.rest()
+    const { account, time } = this.#o
+    const { owner } = account
+    if (owner === undefined) {
+      // The secret store was locked. Nobody says when it opens.
+      await account.read()
+      return account.owner === undefined ? MINUTE : 0
+    }
+    if (owner !== this.#owner) await this.#prepare(owner)
+    if (owner === null || account.owner !== owner) return account.owner === owner ? Infinity : 0
+    this.#until = null
+    let ms
+    try {
+      await this.#look(owner)
+      if (account.owner !== owner) return 0
+      this.#at = time.now()
+      this.#why = null
+      this.#failed = 0
+      ms = this.#settings.minutes * MINUTE
+    } catch (e) {
+      if (account.owner !== owner || e?.kind === 'cancelled') return 0
+      this.#why = whyOf(e) ?? 'odd'
+      const words = say(this.#why)
+      ms = e?.retryMs !== undefined ? e.retryMs + 1_000 : words.state === 'signedOut' || this.#why === 'refused' ? REFUSED_MS : Math.min(AGAIN_MS * 2 ** this.#failed++, 15 * MINUTE)
+      this.#until = new Date(time.now() + ms).toISOString()
+    }
+    this.#publish()
+    this.#stands()
+    await this.#save()
+    return ms
+  }
+
+  /** The list and the marks of another owner, or nobody's. */
+  async #prepare(owner) {
+    const kept = await this.#keep.load(owner)
+    if (owner === null) await this.#marks.drop()
+    else await this.#marks.load(owner)
+    if (this.#o.account.owner !== owner) return
+    this.#owner = owner
+    this.#box = new Map((kept?.entries ?? []).filter(isKept).map((k) => [k.id, k]))
+    this.#bad.clear()
+    if (kept) {
+      this.#at = Number.isSafeInteger(kept.head.at) ? kept.head.at : null
+      this.#feed.after(kept.head.list)
+      if (!(kept.head.days >= this.#settings.days)) this.#forgetTimes()
+    }
+    this.#publish()
+    this.#stands()
+  }
+
+  #save() {
+    const owner = this.#owner
+    if (!owner) return Promise.resolve()
+    const head = { owner, at: this.#at, list: this.#feed.list, days: this.#settings.days }
+    return this.#aside(() => this.#keep.save(head, [...this.#box.values()], () => this.#owner === owner && this.#o.account.owner === owner))
+  }
+
+  async #look(owner) {
+    const { account, time } = this.#o
+    const { days, mentions } = this.#settings
+    await account.meet({ anew: true })
+    const own = await this.#search(`${OWN} AND updated >= -${days}d ${NEWEST}`, { most: MOST_OWN })
+    /** By id: { updated, mentioned }. */
+    const there = new Map(own.found.map((i) => [i.id, { updated: i.updated, mentioned: false }]))
+    this.#cut = own.cut
+    const projects = [...new Set(own.found.map((i) => i.project).filter(isId))].slice(0, PROJECTS)
+    if (mentions && projects.length) {
+      const jql = `project in (${projects.join(', ')}) AND updated >= -${Math.min(days, DAYS_OTHERS)}d ${NEWEST}`
+      const { found } = await this.#search(jql, { most: PAGES_OTHERS * 100 })
+      for (const i of found.filter((x) => !there.has(x.id)).slice(0, MOST_OTHERS)) there.set(i.id, { updated: i.updated, mentioned: true })
+      // One with a mention stays for as long as others do, also when it is older than what is looked through.
+      for (const k of this.#box.values()) if (k.mentioned && k.news?.at >= this.#from() && !there.has(k.id)) there.set(k.id, { updated: k.updated, mentioned: true })
+    }
+    for (const id of this.#box.keys()) if (!there.has(id)) this.#box.delete(id)
+    for (const id of this.#bad.keys()) if (!there.has(id)) this.#bad.delete(id)
+    this.#publish()
+
+    const now = time.steady()
+    const wanted = [...there].filter(([id, { updated, mentioned }]) => {
+      const [kept, bad] = [this.#box.get(id), this.#bad.get(id)]
+      if (bad && bad.updated === updated && bad.due > now) return false
+      return !kept || kept.updated < updated || kept.mentioned !== mentioned || bad !== undefined
+    })
+    // The first that is about all requests ends the look; what is read by then stays.
+    let end
+    await Promise.all(
+      wanted.map(async ([id, { updated, mentioned }]) => {
+        try {
+          if (end) return
+          const issue = await account.ask('issue', { issue: id })
+          const { comments } = await this.#commentsOf(issue, {}, 100)
+          if (account.owner !== owner || this.#owner !== owner) return
+          this.#take(issue, comments, mentioned, updated)
+          this.#bad.delete(id)
+          this.#publish()
+        } catch (e) {
+          if (!(e instanceof JiraError) || ['auth', 'scope', 'network', 'cancelled', 'unsafe'].includes(e.kind) || e.retryMs !== undefined) return void (end ??= e)
+          const tries = (this.#bad.get(id)?.tries ?? 0) + 1
+          this.#bad.set(id, { updated, tries, due: time.steady() + Math.min(AGAIN_MS * 2 ** tries, AGAIN_MAX_MS) })
+          if (e.kind === 'notFound') this.#box.delete(id)
+        }
+      }),
+    )
+    if (end) throw end
+  }
+
+  /** The issues a JQL finds, the newest first: { found: [{ id, updated, project }], cut }. */
+  async #search(jql, { most }) {
+    const found = new Map()
+    let page
+    // Each page has at least one more issue, or it is the last: a search that never ends is ended.
+    for (let n = 0; n < 20; n++) {
+      const answer = await this.#o.account.ask('search', { jql, page })
+      const issues = Array.isArray(answer?.issues) ? answer.issues : null
+      if (!issues) throw new JiraError('bad', 'Jira’s answer has no issues.')
+      for (const i of issues) if (isId(i?.id)) found.set(i.id, { id: i.id, updated: timeOf(i.fields?.updated), project: i.fields?.project?.id })
+      page = typeof answer.nextPageToken === 'string' && answer.nextPageToken ? answer.nextPageToken : undefined
+      if (!page || found.size >= most) break
+    }
+    return { found: [...found.values()].slice(0, most), cut: found.size > most || page !== undefined }
+  }
+
+  /** The newest comments, the oldest first. An issue comes with some of its first ones, and with all of them when they are few. */
+  async #commentsOf(issue, how, most) {
+    const field = issue?.fields?.comment
+    const first = Array.isArray(field?.comments) ? field.comments : []
+    const total = Number.isInteger(field?.total) ? field.total : first.length
+    let comments = first
+    if (total > first.length) {
+      const got = new Map()
+      for (let from = 0; from < Math.min(total, most); from += 100) {
+        const page = (await this.#o.account.ask('comments', { issue: issue.id, from }, how))?.comments
+        if (!Array.isArray(page) || !page.length) break
+        // One that comes meanwhile moves the others: none is here twice.
+        for (const c of page) if (typeof c?.id === 'string') got.set(c.id, c)
+      }
+      comments = [...got.values()]
+    }
+    const sorted = comments.filter((c) => typeof c === 'object' && c !== null).sort((a, b) => timeOf(a.created) - timeOf(b.created))
+    return { comments: sorted, total }
+  }
+
+  #take(issue, comments, mentioned, updated = 0) {
+    const kept = keptOf(issue, comments, { me: this.#o.account.me ?? '', from: this.#from(), mentioned, updated })
+    if (kept) this.#box.set(kept.id, kept)
+    else throw new JiraError('bad', 'Jira’s answer is no issue.')
+  }
+}

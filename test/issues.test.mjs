@@ -1,0 +1,144 @@
+// The opened issues, over the stand-in Jira: what pages are told, pictures, marks, and what is gone when the sign-in is.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { LIMIT, loadPictures, pictureOf } from '../backend/pictures.js'
+import { Jira } from '../testkit/jira/jira.js'
+import { comment, doc, file, issue, MAREK, p, picture, SAM } from '../testkit/jira/issues.js'
+import { MINUTE, START, world } from './world.mjs'
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+const png = (w = 1, h = 1) => {
+  const b = Buffer.from(PNG, 'base64')
+  b.writeUInt32BE(w, 16)
+  b.writeUInt32BE(h, 20)
+  return new Uint8Array(b)
+}
+const c = (...a) => comment(START, ...a)
+const open = async (o = {}, jira = {}) => {
+  const w = await world({ jira: new Jira({ issues: [issue(START, 1, { description: 'Why', comments: [c(SAM, 90, 'mine'), c(MAREK, 30, 'Hello')], ...o })], ...jira }) }).begin()
+  w.issues.open('10001')
+  const page = w.page('10001')
+  await w.settle()
+  return { w, page }
+}
+
+test('it is read once however many windows show it, and each text is asked for', async () => {
+  const { w, page } = await open()
+  const from = w.count('issue')
+  const second = w.page('10001')
+  assert.equal(second.first.state, 'ready')
+  assert.equal(w.count('issue'), from)
+  const head = page.head()
+  assert.deepEqual([head.key, head.comments.map((x) => [x.who, x.isNew])], ['HARB-1', [['Sam Wells', false], ['Marek Novak', true]]])
+  assert.ok(!JSON.stringify(head).includes('Hello'))
+  assert.deepEqual(w.issues.body('10001', head.comments[1].id).tree, [{ t: 'p', c: ['Hello'] }])
+  assert.deepEqual(w.issues.body('10001', 'description').tree, [{ t: 'p', c: ['Why'] }])
+  for (const no of ['x', undefined, '1', null]) assert.equal(w.issues.body('10001', no), null)
+  assert.deepEqual(w.labels.get(page.placement), { read: false, busy: false, off: false, gone: false })
+  assert.equal(w.issues.address('10001'), `https://${w.jira.host}/browse/HARB-1`)
+})
+
+test('marked read: the button turns, nothing is marked new, and Jira is asked nothing', async () => {
+  const { w, page } = await open()
+  const from = w.asked.length
+  assert.equal(await w.issues.mark('10001'), true)
+  await w.settle()
+  assert.deepEqual([w.labels.get(page.placement).read, page.head().comments[1].isNew, w.item('10001').read, w.asked.length], [true, false, true, from])
+  assert.equal(await w.issues.mark('10001'), false)
+  assert.deepEqual([page.head().comments[1].isNew, page.head().comments[0].isNew], [true, false])
+  w.store.fail = (op, key) => {
+    if (op === 'set' && key === 'marks') throw new Error('full')
+  }
+  assert.equal(await w.issues.mark('10001'), null)
+  assert.match(page.head().notice.title, /It is not marked read/)
+  assert.equal(w.labels.get(page.placement).read, false)
+})
+
+test('a new comment while it is open: it is read again, and the page hears of it', async () => {
+  const { w, page } = await open()
+  const made = comment(w.clock.now(), MAREK, -1, 'And this')
+  w.jira.issues[0].comments.push(made)
+  w.jira.issues[0].fields.updated = made.created
+  await w.pass(3 * MINUTE)
+  assert.deepEqual([page.head().comments.length, page.head().version], [3, 2])
+})
+
+test('pictures: those in the text and those attached, by their bytes, from the site or where it sends us, never with the token there', async () => {
+  const files = { 77: PNG, 78: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64') }
+  const attachment = [file(START, 77, 'log.png'), file(START, 78, 'liar.png'), file(START, 79, 'drawing.svg', { mimeType: 'image/svg+xml' })]
+  for (const redirects of [false, true]) {
+    const { w, page } = await open({ description: doc(picture('log.png')), attachment }, { files, redirects })
+    assert.deepEqual(page.head().got, { 77: { ref: { $blob: 'image/png/70' }, width: 1, height: 1 } })
+    assert.deepEqual([page.head().pictures.failed, page.head().pictures.later, page.head().pictures.left], [1, false, 1])
+    assert.deepEqual(w.asked.filter((a) => a.name === 'file').map((a) => [a.host, a.auth]), redirects ? [['api.media.atlassian.com', false], ['api.media.atlassian.com', false]] : [])
+  }
+})
+
+test('it is gone from Jira: said, and what was read stays', async () => {
+  const { w, page } = await open()
+  w.jira.issues = []
+  w.issues.again('10001')
+  await w.settle()
+  assert.match(page.head().notice.title, /no longer in Jira/)
+  assert.equal(page.head().state, 'ready')
+})
+
+test('Jira cannot be reached: said, and tried again by itself and by the person', async () => {
+  const w = await world({ jira: new Jira({ issues: [issue(START, 1, { comments: [c(MAREK, 30, 'Hello')] })] }) }).begin()
+  w.before = async ({ name }) => {
+    if (name === 'issue') throw new TypeError('x')
+  }
+  w.issues.open('10001')
+  const page = w.page('10001')
+  await w.settle()
+  assert.deepEqual([page.head().state, page.head().notice.again], ['none', true])
+  w.before = async () => {}
+  w.issues.again('10001')
+  await w.settle()
+  assert.equal(page.head().state, 'ready')
+})
+
+test('the token is cleared: nothing of the issue is shown, given to an agent, or answered any more; saved again, it comes back', async () => {
+  const { w, page } = await open()
+  assert.match(await w.issues.text('10001'), /Hello/)
+  await w.set({}, null)
+  assert.deepEqual([page.head().state, w.issues.body('10001', 'description'), w.issues.address('10001')], ['none', null, null])
+  assert.match(page.head().notice.title, /not set up/)
+  await assert.rejects(w.issues.text('10001'), /not set up/)
+  assert.deepEqual([w.labels.get(page.placement).off, w.labels.get(page.placement).gone], [true, true])
+  await w.set({}, w.jira.classic)
+  await w.pass(1_000)
+  assert.equal(page.head().state, 'ready')
+  await w.set({ email: 'lena@harbor.example' })
+  assert.match(page.head().notice.title, /another Jira/)
+})
+
+test('the token runs out while one is open: it stays, with where to go; a new token takes the notice away', async () => {
+  const { w, page } = await open()
+  w.jira.classic = 'NEW'
+  w.issues.again('10001')
+  await w.settle()
+  assert.deepEqual([page.head().state, /Settings › Plugins › Jira/.test(page.head().notice.text), page.head().notice.again], ['ready', true, false])
+  await w.set({}, 'NEW')
+  await w.pass(1_000)
+  assert.equal(page.head().notice, null)
+})
+
+test('a picture is known by its bytes, and one that is huge to draw is none', () => {
+  assert.deepEqual(pictureOf(png(4, 5)), { type: 'image/png', width: 4, height: 5 })
+  for (const no of [Buffer.from('<svg/>              '), new Uint8Array(3), png(0, 5), png(50_000, 2), png(11_000, 11_000)]) assert.equal(pictureOf(new Uint8Array(no)), null)
+})
+
+test('so many pictures at a time, none that is too large, and a limit of Jira’s stops them', async () => {
+  const run = async (wanted, ask) => {
+    const got = []
+    const asked = []
+    const r = await loadPictures(wanted, { ask: async (id) => (asked.push(id), ask(id)), put: async () => 'ref', got: (id) => got.push(id), signal: new AbortController().signal })
+    return { ...r, got, asked }
+  }
+  const many = Array.from({ length: LIMIT.count + 5 }, (_, n) => ({ id: String(n), size: 10 }))
+  assert.deepEqual((({ rest, got, failed }) => [rest, got.length, failed])(await run(many, async () => png())), [5, LIMIT.count, []])
+  assert.deepEqual((await run([{ id: 'a', size: LIMIT.each + 1 }], async () => png())).asked, [])
+  const stopped = await run(many, async () => Promise.reject(Object.assign(new Error('x'), { kind: 'busy' })))
+  assert.ok(stopped.asked.length <= LIMIT.atOnce && stopped.later)
+})

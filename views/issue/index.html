@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <!-- agentloft is served over http, where browsers look up the hosts of a page's links beforehand. -->
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Issue</title>
+    <link rel="stylesheet" href="/sdk/1/al.css" />
+    <link rel="stylesheet" href="issue.css" />
+    <script type="module" src="issue.js"></script>
+  </head>
+  <body>
+    <div id="told" role="status">
+      <div class="al-notice" id="notice" hidden>
+        <div class="al-notice-text">
+          <b id="notice-title"></b>
+          <span id="notice-text"></span>
+          <div class="al-notice-actions" id="notice-actions"><button type="button" class="al-small" id="again">Check again</button></div>
+        </div>
+      </div>
+      <p id="waiting" hidden></p>
+    </div>
+    <!-- The notes' numbers stand in its left padding. -->
+    <main id="issue" hidden>
+      <h1 id="title"></h1>
+      <dl id="facts"></dl>
+      <ul id="changes" aria-label="New since you last looked" hidden></ul>
+      <div id="description" class="body"></div>
+      <section id="attached" hidden>
+        <h2>Attachments</h2>
+        <div id="files"></div>
+      </section>
+      <section id="said">
+        <h2 id="count">Comments</h2>
+        <p id="left" class="aside" hidden></p>
+        <div id="comments"></div>
+      </section>
+    </main>
+    <div id="news" role="status"></div>
+    <div id="goes" class="strip" hidden></div>
+    <div id="copied" class="strip" role="status"></div>
+  </body>
+</html>

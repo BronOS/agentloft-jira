@@ -1,0 +1,122 @@
+/* One issue, as in docs/ux/screens/inbox.html of agentloft (an opened item). What people wrote is all inside .body and has no class of its
+   own, so nothing of it can look like the page's parts around it. */
+html { height: 100%; }
+body { margin: 0; min-height: 100%; background: var(--al-bg); color: var(--al-fg); font: 14px/1.55 var(--al-font-ui); overflow-wrap: break-word;
+  --grey: light-dark(#e9e9ec, #3a3a40); --grey-ink: light-dark(#44474f, #d5d6dc);
+  --blue: light-dark(#dfeafd, #1f3557); --blue-ink: light-dark(#0b4aa2, #a9caff);
+  --green: light-dark(#dcf3e3, #1d3f2b); --green-ink: light-dark(#17603a, #9fe0b7);
+  --yellow: light-dark(#fdf0cf, #463813); --yellow-ink: light-dark(#6b4b00, #f2d587);
+  --red: light-dark(#fde3e0, #512622); --red-ink: light-dark(#9c2416, #ffb9ae);
+  --purple: light-dark(#ece4fb, #392c58); --purple-ink: light-dark(#5a35a6, #d0bbff); }
+[hidden] { display: none !important; }
+
+#told { padding: 0 28px 0 40px; }
+#notice { max-width: 72ch; margin-top: 14px; }
+#waiting { margin: 22px 0; max-width: 72ch; color: var(--al-fg-muted); }
+
+/* The left 40 px are for the numbers of the notes. */
+#issue { box-sizing: border-box; padding: 22px 28px 40px 40px; }
+#issue > * { max-width: 760px; }
+#title { margin: 0 0 12px; font-size: var(--al-text-xl); line-height: 1.3; overflow-wrap: anywhere; }
+
+#facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 18px; font-size: var(--al-text-m); }
+#facts > div { display: contents; }
+#facts dt { color: var(--al-fg-subtle); }
+#facts dd { margin: 0; overflow-wrap: anywhere; }
+
+#changes { margin: 0 0 18px; padding: 0; list-style: none; }
+#changes li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 3px 0; }
+time, .comment small { color: var(--al-fg-subtle); font-size: var(--al-text-s); font-variant-numeric: tabular-nums; }
+.new { padding: 0 6px; border-radius: 99px; background: var(--al-accent); color: var(--al-accent-fg); font-size: 11px; font-weight: 600; line-height: 17px; user-select: none; }
+
+section { margin-top: 26px; }
+h2 { margin: 0 0 8px; font-size: var(--al-text-l); line-height: 1.35; }
+.aside { margin: 0 0 8px; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+
+.comment { padding: 12px 0; border-top: 1px solid var(--al-border); scroll-margin-top: 12px; }
+.comment > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin-bottom: 4px; }
+.comment > header h3 { margin: 0; font-size: inherit; line-height: inherit; overflow-wrap: anywhere; }
+/* What is new has a line of the accent where its rule is, not beside it: that place is the notes'. */
+.comment[data-new] { border-top-color: var(--al-accent); }
+
+.files { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: var(--al-text-s); }
+.files li { max-width: 100%; box-sizing: border-box; padding: 4px 9px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); overflow-wrap: anywhere; }
+.files span { margin-left: 7px; color: var(--al-fg-subtle); }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; color: var(--al-fg-muted); font-size: var(--al-text-s); }
+.loose { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-top: 12px; }
+.loose figure { max-width: min(100%, 340px); margin: 0; }
+.loose img { max-height: 240px; width: auto; }
+.loose figcaption { margin-top: 3px; color: var(--al-fg-subtle); font-size: var(--al-text-s); overflow-wrap: anywhere; }
+img { max-width: 100%; height: auto; vertical-align: middle; border-radius: 3px; }
+.pic { display: inline-block; box-sizing: border-box; max-width: 100%; padding: 10px 14px; border: 1px dashed var(--al-border-strong); border-radius: 3px; color: var(--al-fg-subtle); font-size: 12px; }
+.pic::before { content: attr(data-alt); overflow-wrap: anywhere; }
+
+/* ---- what people wrote ---- */
+
+.body { overflow-wrap: anywhere; }
+.body p { margin: 0 0 10px; unicode-bidi: plaintext; }
+.body > :last-child, .body :is(li, td, th, blockquote, [data-kind='panel'], [data-kind='column']) > :last-child { margin-bottom: 0; }
+.body :is(h3, h4, h5, h6) { margin: 18px 0 6px; font-weight: 650; line-height: 1.35; }
+.body h3 { font-size: 16px; }
+.body h4 { font-size: 15px; }
+.body :is(h5, h6) { font-size: 14px; }
+.body > :first-child { margin-top: 0; }
+.body :is(ul, ol) { margin: 0 0 10px; padding-left: 24px; }
+.body li + li, .body li > :is(ul, ol) { margin-top: 3px; }
+.body li > p { margin-bottom: 4px; }
+.body ul[data-kind='tasks'] { padding-left: 0; list-style: none; }
+.body ul[data-kind='tasks'] ul { padding-left: 22px; }
+.box { display: inline-block; box-sizing: border-box; width: 14px; height: 14px; margin-right: 8px; border: 1.5px solid var(--al-border-strong); border-radius: 3px; vertical-align: -2px; }
+[data-done] > .box { border-color: var(--al-accent); background: var(--al-accent); }
+[data-done] > .box::after { content: ''; display: block; width: 3px; height: 6px; margin: 0.5px auto; border: solid var(--al-accent-fg); border-width: 0 1.5px 1.5px 0; rotate: 45deg; }
+.body :is(pre, code) { font-family: var(--al-font-mono); font-size: 12.5px; }
+.body code { padding: 1px 4px; border-radius: 3px; background: color-mix(in srgb, var(--al-fg) 8%, transparent); }
+.body pre { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); white-space: pre-wrap; tab-size: 4; }
+.body pre code { padding: 0; background: none; }
+.body blockquote { margin: 0 0 10px; padding-left: 12px; border-left: 3px solid var(--al-border-strong); color: var(--al-fg-muted); }
+.body hr { height: 1px; margin: 14px 0; border: 0; background: var(--al-border-strong); }
+.body [data-kind='panel'] { margin: 0 0 10px; padding: 9px 12px; border-radius: var(--al-radius-m); background: var(--blue); }
+.body [data-panel='note'] { background: var(--purple); }
+.body [data-panel='warning'] { background: var(--yellow); }
+.body [data-panel='error'] { background: var(--red); }
+.body [data-panel='success'] { background: var(--green); }
+.body [data-kind='columns'] { display: flex; flex-wrap: wrap; gap: 0 24px; margin-bottom: 10px; }
+.body [data-kind='column'] { flex: 1 1 220px; min-width: 0; }
+.body [data-kind='caption'] { margin-top: -6px; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
+.body details { margin: 0 0 10px; padding: 0 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); }
+.body details[open] { padding-bottom: 10px; }
+.body summary { padding: 7px 0; font-weight: 550; cursor: default; }
+.wide { max-width: 100%; margin: 0 0 10px; overflow-x: auto; overscroll-behavior-x: contain; }
+.body table { border-collapse: collapse; }
+.body :is(td, th) { min-width: 60px; padding: 5px 9px; border: 1px solid var(--al-border-strong); text-align: start; vertical-align: top; overflow-wrap: break-word; }
+.body th { background: var(--al-surface-1); font-weight: 600; }
+
+[data-kind='status'] { display: inline-block; padding: 0 7px; border-radius: 4px; background: var(--grey); color: var(--grey-ink); font-size: 12px; font-weight: 550; line-height: 19px; }
+[data-kind='status'][data-colour='blue'] { background: var(--blue); color: var(--blue-ink); }
+[data-kind='status'][data-colour='green'] { background: var(--green); color: var(--green-ink); }
+[data-kind='status'][data-colour='yellow'] { background: var(--yellow); color: var(--yellow-ink); }
+[data-kind='status'][data-colour='red'] { background: var(--red); color: var(--red-ink); }
+[data-kind='status'][data-colour='purple'] { background: var(--purple); color: var(--purple-ink); }
+.body :is([data-kind='mention'], [data-kind='me']) { padding: 1px 5px; border-radius: 99px; background: var(--grey); color: var(--grey-ink); }
+.body [data-kind='me'] { background: var(--blue); color: var(--blue-ink); font-weight: 600; }
+.body [data-kind='date'] { padding: 1px 5px; border-radius: 4px; background: var(--grey); color: var(--grey-ink); font-variant-numeric: tabular-nums; }
+.body [data-kind='file'] { padding: 3px 8px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-surface-1); font-size: var(--al-text-s); }
+
+.body [role='link'] { color: var(--al-accent); text-decoration: underline; cursor: pointer; }
+.body [data-panel] [role='link'] { color: inherit; }
+/* Where a link goes, when its text says otherwise. */
+.body [role='link'][data-goes]::after { content: ' (goes to ' attr(data-goes) ')'; display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: var(--al-radius-s); background: #fff1d6; color: #5c3a00; font: 500 12px/1.5 var(--al-font-ui); overflow-wrap: anywhere; }
+:is(summary, .wide, .body [role='link']):focus-visible { outline: 2px solid var(--al-focus); outline-offset: 2px; }
+
+/* ---- over the page ---- */
+
+.strip { position: fixed; z-index: 2; left: 0; bottom: 0; max-width: min(100%, 90ch); box-sizing: border-box; padding: 4px 10px; border: 1px solid var(--al-border-strong); border-width: 1px 1px 0 0; border-top-right-radius: var(--al-radius-m); background: var(--al-bg-menu); color: var(--al-fg-muted); font-size: var(--al-text-s); overflow-wrap: anywhere; max-height: 40vh; overflow: hidden; pointer-events: none; }
+.strip:empty { display: none; }
+#goes span { margin-left: 10px; color: var(--al-fg-subtle); white-space: nowrap; }
+#news { position: sticky; bottom: 12px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: fit-content; max-width: calc(100% - 24px); box-sizing: border-box; margin: 0 auto; padding: 8px 10px 8px 14px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); box-shadow: 0 8px 24px var(--al-shadow); font-size: var(--al-text-s); }
+#news:empty { display: none; }
+
+@media (max-width: 520px) {
+  #issue { padding: 16px 12px 32px 38px; }
+  #told { padding: 0 12px; }
+}
