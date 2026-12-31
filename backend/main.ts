@@ -297,6 +297,7 @@ export default definePlugin({
       describe: mine(() => source.describe() as Json),
       snapshot: mine((args: Json) => source.snapshot(args) as Json),
       setRead: mine(async (args: Json) => (await source.setRead(args)) as Json),
+      refresh: mine(() => source.refresh()),
       content: mine(async (args: Json) => (await source.content(args)) as Json),
       open: mine(open),
       openFor: mine(openFor),

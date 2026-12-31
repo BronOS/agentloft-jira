@@ -260,7 +260,7 @@ test('whole texts: what the person sees, for the rev they are of, at most 20 a m
   await assert.rejects(w.source.content({ id: '10001', rev: now }), (e) => e.code === 'limited' && e.retryMs > 0)
   await w.set({ fullText: false })
   assert.equal(await w.source.content({ id: '10001', rev: now }), null)
-  assert.deepEqual(w.source.describe().can, ['open', 'setRead', 'openFor'])
+  assert.deepEqual(w.source.describe().can, ['open', 'setRead', 'refresh', 'openFor'])
 })
 
 test('the address of its mails: while an issue can be opened for one, and readers hear when that changes', async () => {
@@ -613,4 +613,70 @@ test('the list is made anew a few times for a first look, and once for many mark
   const { done } = await w.source.setRead({ ids: w.list().map((x) => x.id), read: true })
   await w.settle()
   assert.deepEqual([done.length, unread(w), made], [100, [], 1])
+})
+
+/** What a press on refresh comes to, or `waits` while it is not answered. */
+const pressed = (w) => {
+  const r = { said: 'waits' }
+  void w.source.refresh().then((v) => (r.said = v.looked))
+  return r
+}
+
+test('the person asks for a look: it is made now, many presses are one, and it is answered once it is over', async () => {
+  const w = await begin([said(1)])
+  say(w, 1)
+  const held = gate()
+  w.before = async () => void (await held)
+  const asked = w.asked.length
+  const all = [pressed(w), pressed(w), pressed(w)]
+  await w.settle()
+  assert.deepEqual([all.map((p) => p.said), w.asked.length - asked], [['waits', 'waits', 'waits'], 1])
+  held.open()
+  w.before = async () => {}
+  await w.pass(1_000)
+  assert.deepEqual([all.map((p) => p.said), w.item('10001').preview], [[true, true, true], 'Marek Novak commented: New'])
+  // The presses while it looked bring no second look.
+  const then = w.asked.length
+  await w.pass(MINUTE)
+  assert.equal(w.asked.length, then)
+})
+
+test('a look asked for while Jira is out of reach is tried at once and says no; while Jira asks to wait there is none', async () => {
+  const w = await begin([said(1)])
+  w.before = async () => { throw new TypeError('x') }
+  await w.pass(30 * MINUTE)
+  let asked = w.asked.length
+  const no = pressed(w)
+  await w.pass(1_000)
+  assert.deepEqual([no.said, w.asked.length > asked, w.state().state], [false, true, 'error'])
+  w.before = async () => {}
+  const yes = pressed(w)
+  await w.pass(1_000)
+  assert.deepEqual([yes.said, w.state().state], [true, 'ok'])
+  w.jira.limit = { status: 429, headers: { 'retry-after': '600' } }
+  await w.pass(4 * MINUTE)
+  asked = w.asked.length
+  const held = pressed(w)
+  await w.settle()
+  assert.deepEqual([held.said, w.asked.length - asked], [false, 0])
+  // Stopped, nobody waits for it any more.
+  w.jira.limit = null
+  await w.pass(15 * MINUTE)
+  w.before = () => new Promise(() => {})
+  const last = pressed(w)
+  await w.settle()
+  assert.equal(last.said, 'waits')
+  w.source.stop()
+  await w.settle()
+  assert.equal(last.said, false)
+})
+
+test('a new time between looks counts at once, not after the old one', async () => {
+  const w = await begin([said(1)], { values: { minutes: 60 } })
+  await w.pass(MINUTE)
+  await w.set({ minutes: 2 })
+  await w.pass(1_000)
+  say(w, 1)
+  await w.pass(3 * MINUTE)
+  assert.equal(w.item('10001').preview, 'Marek Novak commented: New')
 })

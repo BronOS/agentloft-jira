@@ -2,7 +2,7 @@
   "api": 2,
   "id": "bronos.jira",
   "name": "Jira",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "sdk": "^1.0",
   "scope": "app",
   "keepRunning": true,

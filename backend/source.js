@@ -83,6 +83,10 @@ export class Source {
   /** What `describe` said last of the mails. */
   #tracked = null
   #texting = false
+  /** A look is under way. */
+  #busy = false
+  /** Who waits for the end of a look: each is told whether it went well. */
+  #asked = []
   #latch
   #feed
   #keep
@@ -112,6 +116,7 @@ export class Source {
   /** What is kept is kept as it changes, so there is nothing to finish. */
   stop() {
     this.#over = true
+    this.#answer(false)
     this.#latch.wake()
   }
 
@@ -156,6 +161,25 @@ export class Source {
     this.#latch.wake()
   }
 
+  /**
+   * The person asks for what is new: a look as the clock would make it, now. Answers once it is over, `looked` says whether it went well. One
+   * that is under way counts, and while Jira asks to wait there is none.
+   */
+  refresh() {
+    const { account } = this.#o
+    if (this.#over || !account.owner || account.locked || account.pace.held()) return Promise.resolve({ looked: false })
+    if (!this.#busy) {
+      // The person's press is no reason to wait longer after the next failure.
+      this.#failed = 0
+      this.#latch.wake()
+    }
+    return new Promise((go) => this.#asked.push(go))
+  }
+
+  #answer(looked) {
+    for (const go of this.#asked.splice(0)) go({ looked })
+  }
+
   /** What is wrong, for the settings page: the account's own problem comes first. */
   get problem() {
     const words = this.#o.account.status().problem ?? say(this.#why)
@@ -178,7 +202,7 @@ export class Source {
       name: 'Jira',
       scope: `Issues you are assigned to, reported or watch${mentions ? ', and where you are mentioned' : ''}, last ${days} days`,
       gives: 'items',
-      can: ['open', 'setRead', ...(fullText ? ['content'] : []), ...(mailsFrom ? ['openFor'] : [])],
+      can: ['open', 'setRead', 'refresh', ...(fullText ? ['content'] : []), ...(mailsFrom ? ['openFor'] : [])],
       ...(mailsFrom ? { mailsFrom: [mailsFrom] } : {}),
     }
   }
@@ -366,12 +390,18 @@ export class Source {
   async #run() {
     while (!this.#over) {
       let ms
+      let read = true
+      this.#busy = true
       try {
         ms = await this.#turn()
       } catch {
         // Only the storage: the marks could not be read, and without them all would be new.
         ms = 10_000
+        read = false
       }
+      this.#busy = false
+      // One given up has another after it, at once.
+      if (ms > 0) this.#answer(read && Boolean(this.#owner) && !this.#o.account.locked && this.#why === null)
       // A wait may end early: who waits looks at the clock.
       for (const end = this.#o.time.steady() + ms; !this.#over; ) {
         const left = end - this.#o.time.steady()
